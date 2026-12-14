@@ -1,0 +1,133 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using OniBridge;
+using Row = System.Collections.Generic.Dictionary<string, object>;
+
+internal sealed class Controlled : IWorld
+{
+    private bool co2;
+    public bool Emergency { get; private set; }
+    public string Source { get { return "controlled"; } }
+    public string WorldId { get { return "test-world"; } }
+    private long tick = 100;
+    public long Tick { get { return tick; } }
+    private bool loaded = true;
+    public bool Current { get { return loaded; } }
+    public bool Paused { get; private set; }
+    public bool PlayerIntervened { get; private set; }
+    public void Pause() { Paused = true; }
+    public void Resume() { Paused = false; }
+    private readonly HashSet<int> occupied = new HashSet<int>();
+    private bool supplied = true, completed, removed, locked, inaccessible, uncertain;
+
+    public IEnumerable<Order> Suggest(int? focus)
+    {
+        foreach (var order in new[] {
+            new Order(8, "Bed", "SandStone"), new Order(12),
+            new Order(16, "MineralDeoxidizer", "Cuprite"),
+            new Order(20, "GasPermeableMembrane", "Cuprite")
+        })
+            if (!focus.HasValue || focus.Value == order.Cell) yield return order;
+    }
+
+    public string Check(Order order)
+    {
+        if (occupied.Contains(order.Cell)) return "occupied";
+        if (inaccessible) return "unreachable";
+        if (locked && order.Building == "GasPermeableMembrane") return "locked";
+        return supplied || order.Kind == "dig" ? null : "short_material";
+    }
+
+    public Func<Row> Submit(Order order)
+    {
+        occupied.Add(order.Cell);
+        if (uncertain) return null;
+        return delegate {
+            if (removed) return new Row { { "status", "unknown" }, { "reason", "removed" } };
+            if (completed) return new Row { { "status", "completed" }, { "reason", "observed" } };
+            if (inaccessible || (!supplied && order.Kind == "build"))
+                return new Row { { "status", "blocked" },
+                    { "reason", inaccessible ? "unreachable" : "short_material" } };
+            return new Row { { "status", "accepted" }, { "reason", "queued" } };
+        };
+    }
+
+    public int CellCount { get { return 1025; } }
+
+    public Row Inspect(int cell)
+    {
+        if (cell != 8 && cell != 10 && cell != 12 && cell != 16 && cell != 20 && cell != 1024)
+            return null;
+        bool solid = cell == 12 && !completed;
+        return new Row {
+            { "cell", cell }, { "visible", cell == 10 ? 0 : 255 },
+            { "world_index", cell == 1024 ? 1 : 0 }, { "x", cell % 32 }, { "y", cell / 32 },
+            { "element", solid ? "Dirt" : co2 ? "CarbonDioxide" : "Oxygen" }, { "mass_kg", solid ? 500 : 1.5 },
+            { "solid", solid }, { "foundation", false }, { "gas", !solid }, { "temperature_k", 295.25 }
+        };
+    }
+
+    public Row Target(int cell) { return cell == 1024 ? null : Inspect(cell); }
+
+    public Row Observe()
+    {
+        return new Row {
+            { "version", "controlled-1" }, { "cycle", 1 },
+            { "active_world", 0 }, { "cell_count", CellCount }, { "emergency", Emergency },
+            { "metrics", new Row {
+                { "oxygen_g", 1500 }, { "algae_kg", supplied ? 100 : 0 }, { "dupes", 1 },
+                { "beds", completed && occupied.Contains(8) ? 1 : 0 }, { "power_ok", true },
+                { "food_kcal", 5000 }
+            } },
+            { "context", new Row { { "lower_co2", "unknown" }, { "passage", "unknown" } } },
+            { "duplicants", new[] { new Row { { "id", 1 }, { "cell", 8 } } } },
+            { "buildings", new Row[0] },
+            { "resources_kg", new Row { { "Algae", supplied ? 100 : 0 },
+                { "SandStone", supplied ? 200 : 0 }, { "Cuprite", supplied ? 500 : 0 } } }
+        };
+    }
+
+    public static void Main(string[] args)
+    {
+        var json = Assembly.Load(File.ReadAllBytes(Path.Combine(args[0], "Newtonsoft.Json.dll")));
+        AppDomain.CurrentDomain.AssemblyResolve += (sender, e) =>
+            new AssemblyName(e.Name).Name == "Newtonsoft.Json" ? json : null;
+        Run();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Run()
+    {
+        var world = new Controlled();
+        var exchange = Exchange.Open(world);
+        if (exchange == null) throw new InvalidOperationException("no_channel");
+        Console.WriteLine("ready");
+        long now = 0;
+        string input;
+        while ((input = Console.ReadLine()) != null)
+        {
+            if (input == "player_pause")
+            {
+                world.PlayerIntervened = true;
+                world.Pause();
+            }
+            if (input == "advance_one_tick") world.tick += 1;
+            if (input == "advance_far") world.tick += 30;
+            if (input == "disconnect") now += 10000;
+            if (input == "reload" || input == "sandbox") world.loaded = false;
+            if (input == "co2") world.co2 = true;
+            if (input == "emergency") world.Emergency = true;
+            if (input == "lost_resources") world.supplied = false;
+            if (input == "completed") world.completed = true;
+            if (input == "removed") world.removed = true;
+            if (input == "locked") world.locked = true;
+            if (input == "unreachable") world.inaccessible = true;
+            if (input == "uncertain") world.uncertain = true;
+            exchange.Frame(now);
+            Console.WriteLine("done");
+        }
+    }
+}
