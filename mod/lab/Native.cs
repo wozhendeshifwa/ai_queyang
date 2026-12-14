@@ -135,7 +135,7 @@ namespace OniBridge
         {
             string copy = Trial.Copy;
             bool fresh = plan.Sandbox || (plan.Survey && String.IsNullOrEmpty(copy));
-            if (invalidated || PlayerIntervened || Game.Instance != game || game.IsLoading() ||
+            if (invalidated || PauseChanges != 0 || Game.Instance != game || game.IsLoading() ||
                 !game.GameStarted() || !Grid.IsInitialized() || SaveGame.Instance != save ||
                 GameClock.Instance != clock || SpeedControlScreen.Instance != controls ||
                 ClusterManager.Instance.activeWorld != active || Emergency ||
