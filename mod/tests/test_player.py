@@ -273,6 +273,29 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(accepted["event"], "accepted")
         self.assertEqual(self.requests.count("build"), 1)
 
+    def test_explicit_bed_extension_waits_for_a_verified_gap_and_respects_the_budget(self):
+        self.frame("lost_resources")
+        self.frame("bed_gap")
+        waiting, = self.invoke()
+        self.assertEqual(waiting["event"], "wait")
+        self.frame("support_above")
+        unsafe, = self.invoke("run", "--expand-bed")
+        self.assertEqual(unsafe["event"], "wait")
+        self.frame("bed_gap")
+        accepted, = self.invoke("run", "--expand-bed")
+        self.assertEqual(accepted["event"], "accepted")
+        self.assertEqual(accepted["task"]["kind"], "dig")
+        self.assertEqual(accepted["site"]["element"], "SandStone")
+        self.assertEqual(accepted["budget"]["actions_left"], 0)
+        self.assertIn("observation:bed_clearance", accepted["decision"]["sources"])
+        self.assertEqual(self.requests.count("dig"), 1)
+
+    def test_expansion_never_displaces_a_buildable_bed(self):
+        self.frame("bed_gap")
+        accepted, = self.invoke("run", "--expand-bed")
+        self.assertEqual(accepted["task"]["building"], "Bed")
+        self.assertNotIn("dig", self.requests)
+
     def test_legal_bed_then_new_controller_reads_completion_before_replanning(self):
         accepted, = self.invoke()
         self.assertEqual(accepted["event"], "accepted")

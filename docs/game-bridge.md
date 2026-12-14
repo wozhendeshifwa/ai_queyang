@@ -20,7 +20,7 @@
 
 [完整样例](../mod/tests/sample.json) 含 5 次真实受控交接。握手后申请控制、下床铺蓝图、回读完工，最后交还控制。测试逐包复放此样例。样例中的 `event` 是在该请求前注入测试宿主的外部事件，不属于请求。样例标识只用于示例。
 
-下游可执行 `controlled_host`，唯一参数为本机 `Managed` 目录，按下述规则准备子进程环境。标准输出 `ready` 表示可投递。标准输入每行 `frame` 模拟一次主线程更新，输出 `done`。也可写入 `advance_one_tick`、`advance_far`、`co2`、`player_pause`、`player_resume`、`emergency`、`disconnect`、`reload`、`sandbox`、`locked`、`unreachable`、`lost_resources`、`uncertain`、`removed` 或 `completed` 来演练状态变化。关闭标准输入退出。受控宿主使用手动时钟，所有回执标记 `source=controlled`，不能作为游戏证据。
+下游可执行 `controlled_host`，唯一参数为本机 `Managed` 目录，按下述规则准备子进程环境。标准输出 `ready` 表示可投递。标准输入每行 `frame` 模拟一次主线程更新，输出 `done`。也可写入 `advance_one_tick`、`advance_far`、`co2`、`player_pause`、`player_resume`、`emergency`、`disconnect`、`reload`、`sandbox`、`locked`、`unreachable`、`lost_resources`、`uncertain`、`removed` 或 `completed` 来演练状态变化。输入 `bed_gap` 模拟可扩建床位，`liquid_above`、`support_above`、`missing_floor`、`wet_side` 或 `unknown` 模拟不能安全扩建。关闭标准输入退出。受控宿主使用手动时钟，所有回执标记 `source=controlled`，不能作为游戏证据。
 
 1. 仅在受信任的本地进程之间使用。两端配置相同的本机私有临时目录，Windows 的 `TEMP`、`TMP` 和 Python 的 `tempfile.gettempdir()` 应一致。调用方用 `secrets.token_hex(16)` 生成一次性会话标识。子进程环境提供 `ONI_AI_SESSION` 与 `ONI_AI_LINEAGE`，均为 32 位小写十六进制。后者为调用方分配的无身份殖民地代号，同一来源的分支共用。不要设置为系统全局变量。若由 Steam 另起进程，可以只传 `-oniAiSession <session> -oniAiLineage <lineage>` 两个启动参数。环境量和参数不能混用，重复、缺失、混入实验室标识均拒绝。
 2. 调用方独占新建 `%TEMP%\oni-ai-<session>` 空目录，并等待 `ready` 文件。路径须在本地固定盘，目录链不含重解析点。标记让同一目录无法直接重开。若环境标识缺失、目录被占用或普通游戏条件不满足，则没有可用通道。此协议依赖目录权限，不能防御能够同步篡改目录的同权限进程。会话号不证明隔离或身份。
@@ -70,7 +70,7 @@
 | `map` | `cursor` 从 0 开始 | 每页扫描最多 1024 个格号，跨已加载世界返回 `cells`。沿 `next_cursor` 直至 null，即使该页为空也照常前进。不同页在各自回执时刻读取。 |
 | `arm` | 无 | 明确申请普通控制，已有人工暂停或接管时拒绝。 |
 | `pause`、`resume` | 无 | 仅未暂停时申请一次暂停，仅释放自己持有的一次。 |
-| `dig` | `cell` | 只走普通挖掘标记，拒绝基底、不可挖、重复标记或非普通工具状态。 |
+| `dig` | `cell`，可选 `purpose=bed` | 只走普通挖掘标记，拒绝基底、不可挖、重复标记或非普通工具状态。指定扩建床铺时在下单前额外复查 `bed_clearance` 所需的地面、通路和占用。 |
 | `build` | `cell`、`building`、`material` | 只接受 `Bed`、`GasPermeableMembrane`、`MineralDeoxidizer`。材料为游戏提供的具体材料名。 |
 | `takeover` | 无 | 永久交还控制。无需最新回执也能直接在会话目录创建空文件 `takeover`。 |
 

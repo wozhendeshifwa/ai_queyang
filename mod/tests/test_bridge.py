@@ -263,6 +263,22 @@ class BridgeTests(unittest.TestCase):
         self.frame("completed")
         self.assertEqual(self.send("observe")["observation"]["tasks"][0]["status"], "unknown")
 
+    def test_bed_extension_requires_dry_open_space_and_two_supported_floor_cells(self):
+        self.frame("bed_gap")
+        self.assertEqual(self.send("hello")["observation"].get("bed_clearance"), [12])
+        self.send("arm")
+        for hazard in ("liquid_above", "support_above", "missing_floor", "wet_side", "unknown"):
+            with self.subTest(hazard=hazard):
+                self.frame("bed_gap")
+                self.assertEqual(self.send("observe")["observation"]["bed_clearance"], [12])
+                self.frame(hazard)
+                refused = self.send("dig", cell=12, purpose="bed")
+                self.assertEqual(refused["reason"], "unsafe_clearance")
+                self.assertEqual(self.send("observe")["observation"]["tasks"], [])
+        self.frame("bed_gap")
+        self.send("observe")
+        self.assertEqual(self.send("dig", cell=12, purpose="bed")["task"]["status"], "accepted")
+
     def test_focus_records_only_contiguous_target_samples(self):
         self.send("hello")
         self.assertFalse(self.send("observe", cell=1024)["ok"])

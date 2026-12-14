@@ -72,7 +72,10 @@ def _available(obs):
             return []
         identifiers.add(a["id"])
         if (a.get("status") != "planned" or type(a.get("cell")) is not int
-                or not 0 <= a["cell"] < count or any(a["cell"] == t.get("cell") for t in tasks)
+                or not 0 <= a["cell"] < count
+                or any(a["cell"] == t.get("cell") and not (
+                    t["status"] == "completed" and t.get("kind") == "dig"
+                    and a.get("kind") == "build" and a.get("building") == "Bed") for t in tasks)
                 or target is not None and (a["cell"] != target["cell"]
                                            or target.get("reachable", True) is not True)):
             continue

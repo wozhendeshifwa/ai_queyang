@@ -145,6 +145,17 @@ class Decisions(unittest.TestCase):
         self.obs["metrics"]["beds"] = 3
         self.assertEqual(self.choose()["kind"], "wait")
 
+    def test_completed_dig_allows_newly_legal_bed_but_never_repeated_dig(self):
+        dug = dict(id="dig-12", kind="dig", status="completed", cell=12, task_id=4)
+        bed = dict(kind="build", id="bed-12", cell=12, status="planned",
+                   building="Bed", material="SandStone")
+        planned = dict(id="dig-12", kind="dig", status="planned", cell=12)
+        self.obs.update(source="controlled", tasks=[dug], dig_targets=[12], actions=[planned, bed])
+        self.obs["metrics"]["beds"] = 2
+        self.assertEqual(self.choose()["action"], bed)
+        self.obs["tasks"].append(dict(bed, status="completed"))
+        self.assertEqual(self.choose()["kind"], "wait")
+
     def test_supply_construction_falls_back_to_a_purposeful_dig_after_a_block(self):
         diffuser = dict(id="supply", kind="build", status="planned", cell=18,
                         building="MineralDeoxidizer", material="Cuprite")

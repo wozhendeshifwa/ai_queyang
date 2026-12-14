@@ -17,7 +17,17 @@ def emit(event):
     sys.stdout.buffer.flush()
 
 
-def _verify_site(bridge, action, colony, observed_at):
+def _expansion_cells(obs):
+    metrics = obs["metrics"]
+    if (type(metrics.get("beds")) is not int or type(metrics.get("dupes")) is not int
+            or not 0 <= metrics["beds"] < metrics["dupes"]
+            or any(t["kind"] == "dig" for t in obs["tasks"])
+            or any(a.get("building") == "Bed" for a in obs["actions"])):
+        return []
+    return obs.get("bed_clearance", [])
+
+
+def _verify_site(bridge, action, colony, observed_at, expanding):
     obs = bridge.observe(cell=action["cell"])
     if obs["tick"] - colony["tick"] > 25 or time.monotonic() - observed_at > 5:
         raise Halt("stale_colony_observation")
@@ -32,6 +42,9 @@ def _verify_site(bridge, action, colony, observed_at):
         raise Halt("site_changed")
     if action["kind"] == "build" and obs["resources_kg"].get(action["material"], 0) <= 0:
         raise Halt("short_material")
+    if expanding and (target["element"] != "SandStone" or target["foundation"] is not False
+                      or action["cell"] not in _expansion_cells(obs)):
+        raise Halt("unsafe_clearance")
     return target
 
 
@@ -89,7 +102,7 @@ def step(bridge, memory, args, scan):
         state[key] = previous if amount is None else min(amount, previous)
     record = dict(source=obs["source"], world_id=obs["world_id"], version=obs["version"])
     while True:
-        obs["dig_targets"] = args.dig_target
+        obs["dig_targets"] = _expansion_cells(obs) if args.expand_bed else args.dig_target
         remaining = budget(state)
         choice = decide(obs, memory=memory, budget=remaining)
         if (not scan or state["task"] or obs["paused"] or not remaining["ticks_left"]
@@ -100,6 +113,9 @@ def step(bridge, memory, args, scan):
         observed_at = time.monotonic()
         obs = bridge.observe()
     record.update(metrics=obs["metrics"])
+    if args.expand_bed:
+        record.update(dig_candidates=sum(a["kind"] == "dig" for a in obs["actions"]),
+                      bed_clearance=obs.get("bed_clearance", []))
     if choice["kind"] == "stop":
         raise Halt(choice["reason"])
     if obs["paused"]:
@@ -118,8 +134,14 @@ def step(bridge, memory, args, scan):
     if state["status"] == "idle":
         bridge.send("arm")
     action = choice["action"]
-    site = _verify_site(bridge, action, obs, observed_at)
+    expanding = args.expand_bed and action["kind"] == "dig"
+    site = _verify_site(bridge, action, obs, observed_at, expanding)
     fields = {key: action[key] for key in ("cell", "building", "material") if key in action}
+    if expanding:
+        fields["purpose"] = "bed"
+        choice["reason"] = "缺床且暂时没有建床候选，挖开邻近的单格砂岩"
+        choice["expected"] = "腾出两格宽的空间，回读后复核建材与床铺位置"
+        choice["sources"].append("observation:bed_clearance")
     state["decision"] = choice
     bridge.send(action["kind"], **fields)
     return dict(record, event="accepted", task=state["task"], site=site)
@@ -139,7 +161,9 @@ def main(argv=None):
     for op in ("map", "pause", "resume"):
         commands.add_parser(op, parents=[endpoint])
     run = commands.add_parser("run", parents=[endpoint])
-    run.add_argument("--dig-target", type=int, action="append", default=[])
+    digging = run.add_mutually_exclusive_group()
+    digging.add_argument("--dig-target", type=int, action="append", default=[])
+    digging.add_argument("--expand-bed", action="store_true", help="缺床时最多尝试一次安全扩建")
     run.add_argument("--map", action="store_true")
     run.add_argument("--actions", type=int)
     run.add_argument("--seconds", type=int)

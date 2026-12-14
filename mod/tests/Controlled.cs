@@ -33,6 +33,21 @@ internal sealed class Controlled : IWorld
             if (!focus.HasValue || focus.Value == order.Cell) yield return order;
     }
 
+    private string terrain;
+    public bool CanClearForBed(int cell)
+    {
+        if (cell != 12 || terrain == null) return false;
+        return BedClearance.Fits(delegate(int x, int y) {
+            if ((terrain == "unknown" && x == -1 && y == 1) ||
+                (terrain == "liquid_above" && x == 0 && y == 1) ||
+                (terrain == "wet_side" && x == 1 && y == 0)) return BedCell.Unsafe;
+            if (terrain == "support_above" && x == 0 && y == 1) return BedCell.Ground;
+            if (y == -1) return terrain == "missing_floor" ? BedCell.Oxygen : BedCell.Ground;
+            if (x == 0 && y == 0) return BedCell.Sandstone;
+            return BedCell.Oxygen;
+        });
+    }
+
     public string Check(Order order)
     {
         if (occupied.Contains(order.Cell)) return "occupied";
@@ -65,7 +80,7 @@ internal sealed class Controlled : IWorld
         return new Row {
             { "cell", cell }, { "visible", cell == 10 ? 0 : 255 },
             { "world_index", cell == 1024 ? 1 : 0 }, { "x", cell % 32 }, { "y", cell / 32 },
-            { "element", solid ? "Dirt" : co2 ? "CarbonDioxide" : "Oxygen" }, { "mass_kg", solid ? 500 : 1.5 },
+            { "element", solid ? (terrain == null ? "Dirt" : "SandStone") : co2 ? "CarbonDioxide" : "Oxygen" }, { "mass_kg", solid ? 500 : 1.5 },
             { "solid", solid }, { "foundation", false }, { "gas", !solid }, { "temperature_k", 295.25 }
         };
     }
@@ -126,6 +141,9 @@ internal sealed class Controlled : IWorld
             if (input == "co2") world.co2 = true;
             if (input == "emergency") world.Emergency = true;
             if (input == "lost_resources") world.supplied = false;
+            if (input == "bed_gap" || input == "liquid_above" || input == "support_above" ||
+                input == "missing_floor" || input == "wet_side" || input == "unknown")
+                world.terrain = input;
             if (input == "completed") world.completed = true;
             if (input == "removed") world.removed = true;
             if (input == "locked") world.locked = true;

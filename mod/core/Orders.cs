@@ -37,6 +37,7 @@ namespace OniBridge
     {
         IEnumerable<Order> Suggest(int? focus);
         string Check(Order order);
+        bool CanClearForBed(int cell);
         Func<Row> Submit(Order order);
     }
 
@@ -54,6 +55,7 @@ namespace OniBridge
             observation["tasks"] = tasks;
             candidates.Clear();
             var actions = new List<Row>();
+            var bedClearance = new List<int>();
             bool certain = !tasks.Exists(task => (string)task["status"] == "unknown");
             if (allow && certain && receipts.Count < 128)
             {
@@ -62,10 +64,13 @@ namespace OniBridge
                     if (sites.Check(order) != null) continue;
                     candidates.Add(order);
                     actions.Add(order.Describe("planned"));
+                    if (order.Kind == "dig" && sites.CanClearForBed(order.Cell))
+                        bedClearance.Add(order.Cell);
                     if (actions.Count == 24) break;
                 }
             }
             observation["actions"] = actions;
+            if (bedClearance.Count > 0) observation["bed_clearance"] = bedClearance;
             return certain;
         }
 
@@ -80,6 +85,8 @@ namespace OniBridge
             candidates.Clear();
             string denied = sites.Check(order);
             if (denied != null) return denied;
+            if (command.ContainsKey("purpose") && !sites.CanClearForBed(order.Cell))
+                return "unsafe_clearance";
             Func<Row> read = sites.Submit(order);
             if (read == null) return "uncertain";
             task = order.Describe("accepted");
