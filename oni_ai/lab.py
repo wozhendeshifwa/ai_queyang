@@ -134,9 +134,13 @@ def _freeze(decision, trial_id, lineage, version, site, start_hash, source):
     if (type(site) is not dict or set(site) != set(cells + (["material"] if branch else []))
             or any(type(site[k]) is not int or not 0 <= site[k] < 2**31 for k in cells)
             or len({site[k] for k in cells}) != len(cells)
-            or not site["gas_cell"] > site["barrier_cell"] > site["lower_cell"]
-            or site["gas_cell"] - site["barrier_cell"] != site["barrier_cell"] - site["lower_cell"]
-            or (branch and (type(site["material"]) is not str
+            or site["barrier_cell"] <= site["lower_cell"]
+            or (not branch and site["gas_cell"] - site["barrier_cell"]
+                != site["barrier_cell"] - site["lower_cell"])
+            or (branch and (abs(site["gas_cell"] - site["barrier_cell"]) != 1
+                            or site["gas_cell"] - site["build_cell"]
+                            != site["barrier_cell"] - site["lower_cell"]
+                            or type(site["material"]) is not str
                             or not re.fullmatch("[A-Za-z0-9_-]{1,64}", site["material"])))):
         raise ValueError("invalid_site")
     if plan["topic"] == "airflow":
@@ -202,14 +206,23 @@ def _protect(host, plan, root):
     _require(not error, error)
 
 
-def _wait(path, process, deadline, pulse):
+def _wait(path, process, deadline, pulse, auth=None):
     while True:
         if time.monotonic() >= deadline:
             raise TimeoutError
         _require(not (path.parent / "takeover").exists(), "takeover")
         error = path.parent / "error.json"
         if error.exists():
-            reason = _read(error).get("reason")
+            rejection = _read(error)
+            reason = rejection.get("reason")
+            # A failed measurement can be acknowledged only after a verified handshake.
+            # Never close a game on takeover, failed identity or loss of isolation.
+            if (auth and reason in ("diffuser_missing", "diffuser_disconnected",
+                                    "diffuser_unpowered", "diffuser_idle", "no_oxygen_output",
+                                    "unfinished", "missing_metric", "incomplete_window")
+                    and all(rejection.get(k) == v for k, v in auth.items())
+                    and not (path.parent / "takeover").exists()):
+                (path.parent / "ack").touch(exist_ok=False)
             raise _Stopped(reason if isinstance(reason, str) and re.fullmatch("[a-z_]{1,48}", reason)
                            else "guest_stopped")
         _require(process.poll() is None, "disconnected")
@@ -233,6 +246,13 @@ def _measure(plan, initial, final):
         measurements.update(co2_ticks=count, samples=ticks)
         value = count / ticks
     else:
+        if initial["arm"] == "variant":
+            output = final.get("production")
+            _require(type(output) is dict and output.get("cell") == plan["site"]["build_cell"]
+                     and output.get("output_cell") == plan["site"]["gas_cell"]
+                     and all(output.get(k) is True for k in ("connected", "powered", "active"))
+                     and type(output.get("oxygen_kg_s")) in (int, float)
+                     and 0 < output["oxygen_kg_s"] < float("inf"), "no_oxygen_output")
         value = final["oxygen_g"]
         _require(type(value) in (int, float) and 0 <= value < float("inf"), "missing_metric")
     return dict(start_hash=initial["start_hash"], horizon=plan["horizon"], value=value,
@@ -248,7 +268,7 @@ def _pin_channel(channel, stack):
     check_path(channel)
 
 
-def _arm(plan, arm, host, root, dll, previous):
+def _arm(plan, arm, host, root, dll, previous, cleanup):
     session = secrets.token_hex(16)
     channel = local_path(Path(tempfile.gettempdir()) / ("oni-lab-" + session), experiment=True)
     digest = hashlib.sha256(_encode(plan)).hexdigest()
@@ -263,6 +283,8 @@ def _arm(plan, arm, host, root, dll, previous):
     else:
         folder = None
     spec = dict(json.loads(_encode(plan)), arm=arm, env=env, arm_dir=folder)
+    if dll:
+        spec["cleanup"] = cleanup.setdefault(arm, {})
     auth = dict(source=plan["source"], arm=arm, session=session, plan_hash=digest)
     fields = [session, digest, arm, plan["mode"], plan["start_hash"],
               site["gas_cell"], site["barrier_cell"], site["lower_cell"],
@@ -340,11 +362,25 @@ def _arm(plan, arm, host, root, dll, previous):
     return result
 
 
+def _powered(worksite, cell):
+    fields = ("additional_w", "safe_w", "load_w", "stored_j", "generated_w")
+    if (type(worksite) is not dict or worksite.get("powered") is not True
+            or worksite.get("cell") != cell or any(type(worksite.get(k)) not in (int, float)
+            or not 0 <= worksite[k] < float("inf") for k in fields)):
+        return False
+    peak = worksite["additional_w"] + worksite["load_w"]
+    return (worksite["additional_w"] == 120 and peak <= worksite["safe_w"]
+            and (worksite["stored_j"] > 0 or worksite["generated_w"] >= peak))
+
+
 def _observe(host, plan, root, process, channel, auth, previous, initial):
     world, arm = auth["world_id"], auth["arm"]
     if "start_tick" in plan:
         _require(initial["tick"] == plan["start_tick"], "missed_start")
     _require(initial["state"]["context"] == plan["context"], "conditions_mismatch")
+    if plan["mode"] == "branch":
+        _require(_powered(initial["state"].get("supply"), plan["site"]["build_cell"]),
+                 "no_powered_diffuser_site")
     if previous:
         _require(previous["world_id"] != world and previous["session"] != auth["session"]
                  and previous["pid"] != process.pid, "reused_world")
@@ -372,18 +408,18 @@ def _observe(host, plan, root, process, channel, auth, previous, initial):
             renewed = time.monotonic()
 
     with ExitStack() as stack:
-        final = _wait(channel / "result.json", process, time.monotonic() + 180, pulse)
+        final = _wait(channel / "result.json", process, time.monotonic() + 180, pulse, auth)
     _write(root / (arm + "-after.json"), final)
     _require(all(final.get(k) == v for k, v in auth.items()), "identity_mismatch")
     return _measure(plan, initial, final)
 
 
-def _collect(plan, host, root, dll):
+def _collect(plan, host, root, dll, cleanup):
     result = {k: plan[k] for k in ("source", "lineage", "version")}
     prior = None
     for arm in ("control", "variant"):
         try:
-            result[arm] = _arm(plan, arm, host, root, dll, prior)
+            result[arm] = _arm(plan, arm, host, root, dll, prior, cleanup)
         finally:
             if host.workspace is not None:
                 check = isolation.compare_protected(host.workspace.before, host.workspace.protected)
@@ -409,6 +445,7 @@ def probe(host, *, mode, fresh=True):
                 site=dict(gas_cell=3, barrier_cell=2, lower_cell=1))
     root = local_path(Path(tempfile.gettempdir()) / ("oni-probe-" + secrets.token_hex(16)),
                       experiment=True)
+    cleanup = {}
     with ExitStack() as stack:
         try:
             _protect(host, plan, root)
@@ -417,15 +454,16 @@ def probe(host, *, mode, fresh=True):
             root.mkdir()
             pin_directory(root, stack)
             try:
-                return _arm(plan, "control", host, root, dll, None)
+                return _arm(plan, "control", host, root, dll, None, cleanup)
             finally:
                 _protect(host, plan, root)
         except _Stopped as error:
-            return {"status": "incomplete", "reason": str(error)}
+            reason = str(error)
         except TimeoutError:
-            return {"status": "incomplete", "reason": "timeout"}
+            reason = "timeout"
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
-            return {"status": "incomplete", "reason": "invalid_or_missing_observation"}
+            reason = "invalid_or_missing_observation"
+        return {"status": "incomplete", "reason": reason, "cleanup": cleanup}
 
 
 def run_pair(decision, *, trial_id, lineage, version, site, start_hash, db_path,
@@ -475,8 +513,9 @@ def run_pair(decision, *, trial_id, lineage, version, site, start_hash, db_path,
             entry = memory.predict(plan)
             if entry["outcome"] != "pending" or entry["withdrawal"]:
                 raise ValueError("trial_conflict")
+        cleanup = {}
         try:
-            verified = _collect(plan, host, root, dll)
+            verified = _collect(plan, host, root, dll, cleanup)
         except TimeoutError:
             reason = "timeout"
         except _Stopped as error:
@@ -490,5 +529,5 @@ def run_pair(decision, *, trial_id, lineage, version, site, start_hash, db_path,
             return inspect_trial(db_path, trial_id, source=source)
         if memory:
             memory.interrupt(trial_id, reason)
-        _write(root / "status.json", {"status": "incomplete", "reason": reason})
+        _write(root / "status.json", {"status": "incomplete", "reason": reason, "cleanup": cleanup})
         return inspect_trial(db_path, trial_id, source=source)

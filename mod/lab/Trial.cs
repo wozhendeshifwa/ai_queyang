@@ -8,6 +8,27 @@ using Row = System.Collections.Generic.Dictionary<string, object>;
 
 namespace OniBridge
 {
+    internal static class Startup
+    {
+        private static bool tried;
+        private static readonly Stopwatch waiting = Stopwatch.StartNew();
+        internal static bool CanResume { get { return !Trial.LabLaunch; } }
+        internal static string TakeFolder()
+        {
+            if (tried || Trial.Token == null) return null;
+            var root = Path.Combine(Path.GetTempPath(), "oni-lab-" + Trial.Token);
+            if (waiting.ElapsedMilliseconds > 180000 || File.Exists(Path.Combine(root, "takeover")))
+            {
+                tried = true;
+                return null;
+            }
+            // The host atomically publishes pid only after Steam's child has been verified.
+            if (!File.Exists(Path.Combine(root, "pid"))) return null;
+            tried = true;
+            return Trial.AuthorizedFolder();
+        }
+    }
+
     // No arbitrary actions or paths. The only two variants are fixed by the protocol.
     internal sealed class Setup
     {
@@ -37,10 +58,10 @@ namespace OniBridge
             Session = token; Digest = f[1]; Arm = f[2]; Mode = f[3]; Start = f[4];
             Gas = int.Parse(f[5]); Barrier = int.Parse(f[6]); Lower = int.Parse(f[7]);
             Build = int.Parse(f[8]); Material = f[9];
-            if (Lower < 0 || Gas <= Barrier || Barrier <= Lower ||
-                Gas - Barrier != Barrier - Lower || Build < 0 ||
-                (Sandbox ? Build != 0 || Material != "none" :
-                    Build == Gas || Build == Barrier || Build == Lower))
+            if (Lower < 0 || Barrier <= Lower || Build < 0 ||
+                (Sandbox ? Build != 0 || Material != "none" || Gas - Barrier != Barrier - Lower :
+                    !Survey && (Math.Abs(Gas - Barrier) != 1 || Gas - Build != Barrier - Lower ||
+                                Build == Gas || Build == Barrier || Build == Lower)))
                 throw new InvalidDataException();
         }
     }
@@ -61,6 +82,7 @@ namespace OniBridge
         Row Inspect(int cell);
         void Apply(Setup plan);
         string Readback(Setup plan);
+        Row DiffuserOutput(Setup plan);
     }
 
     internal sealed class Trial
@@ -109,12 +131,14 @@ namespace OniBridge
 
         private static string ParseSession()
         {
-            if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ONI_AI_SESSION")) ||
-                !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ONI_AI_LINEAGE"))) return null;
             string token = Environment.GetEnvironmentVariable("ONI_LAB_SESSION");
             string[] args;
             try { args = BridgeArguments.Read(); }
-            catch (Exception) { return null; }
+            catch (Exception) { LabLaunch = true; return null; }
+            LabLaunch = token != null || Environment.GetEnvironmentVariable("ONI_LAB_COPY") != null ||
+                Array.IndexOf(args, "-oniLabSession") >= 0;
+            if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ONI_AI_SESSION")) ||
+                !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ONI_AI_LINEAGE"))) return null;
             for (int i = 1; i < args.Length; ++i)
             {
                 if (args[i] == "-oniAiSession" || args[i] == "-oniAiLineage") return null;
@@ -125,6 +149,7 @@ namespace OniBridge
             return token != null && Regex.IsMatch(token, @"\A[a-f0-9]{32}\z") ? token : null;
         }
 
+        internal static bool LabLaunch { get; private set; }
         internal static readonly string Token = ParseSession();
         internal static string Copy { get; private set; }
 
@@ -194,7 +219,9 @@ namespace OniBridge
         {
             if (Finished) return;
             Finished = true;
-            Publish("error", new Row { { "reason", reason } });
+            var error = identity == null ? new Row() : new Row(identity);
+            error["reason"] = reason;
+            Publish("error", error);
         }
 
         public void Frame()
@@ -244,6 +271,18 @@ namespace OniBridge
                 { "co2_ticks", co2 }, { "gas", gas },
                 { "oxygen_g", last == "Oxygen" ? 1000 * Convert.ToDouble(gas["mass_kg"]) : 0 }
             };
+            if (!plan.Sandbox && plan.Variant)
+            {
+                var output = world.DiffuserOutput(plan);
+                if (output == null || (int)output["cell"] != plan.Build ||
+                    (int)output["output_cell"] != plan.Gas) { Stop("diffuser_missing"); return; }
+                if (!(bool)output["connected"]) { Stop("diffuser_disconnected"); return; }
+                if (!(bool)output["powered"]) { Stop("diffuser_unpowered"); return; }
+                if (!(bool)output["active"]) { Stop("diffuser_idle"); return; }
+                double rate = Convert.ToDouble(output["oxygen_kg_s"]);
+                if (!(rate > 0) || Double.IsInfinity(rate)) { Stop("no_oxygen_output"); return; }
+                result["production"] = output;
+            }
             world.Pause();
             Publish("result", result);
             Finished = true;

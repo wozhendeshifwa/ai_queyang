@@ -67,6 +67,12 @@ namespace OniBridge
         {
             return new Row {
                 { "version", "766861+" }, { "initial", Inspect(plan.Gas) },
+                { "supply", new Row {
+                    { "cell", plan.Build }, { "powered", fault != "unwired_site" },
+                    { "additional_w", 120 }, { "safe_w", fault == "overload" ? 200 : 1000 },
+                    { "stored_j", fault == "empty_battery" ? 0 : 2000 },
+                    { "generated_w", 0 }, { "load_w", 120 }
+                } },
                 { "offset", fault == "unequal" && plan.Variant ? 1 : 0 },
                 { "context", new Row { { "passage", "closed" }, { "lower_co2", fault == "wrong_conditions" ? "high" : "low" } } }
             };
@@ -78,6 +84,14 @@ namespace OniBridge
                 { "element", applied && Tick >= 160 ? "Oxygen" : "CarbonDioxide" } };
         }
         public void Apply(Setup plan) { applied = true; }
+        public Row DiffuserOutput(Setup plan)
+        {
+            return new Row {
+                { "cell", plan.Build }, { "output_cell", plan.Gas }, { "connected", fault != "unwired" },
+                { "powered", fault != "unpowered" && !(fault == "lost_power" && Tick == 400) },
+                { "active", fault != "idle" }, { "oxygen_kg_s", fault == "zero_rate" ? 0.0 : 0.5 }
+            };
+        }
         public string Readback(Setup plan) { return fault == "unfinished" ? "accepted" : "completed"; }
 
         public static int Main(string[] args)
@@ -91,6 +105,21 @@ namespace OniBridge
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal int Run()
         {
+            if (fault.StartsWith("menu_"))
+            {
+                if (fault == "menu_ordinary") return Startup.CanResume ? 0 : 1;
+                if (fault == "menu_invalid") return Startup.CanResume ? 2 : 0;
+                var path = Path.Combine(Path.GetTempPath(), "oni-lab-" + Trial.Token);
+                bool early = Startup.CanResume;
+                if (Startup.TakeFolder() != null) return 3;
+                if (fault == "menu_takeover") File.WriteAllText(Path.Combine(path, "takeover"), "");
+                File.WriteAllText(Path.Combine(path, "pid"),
+                    System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+                string got = Startup.TakeFolder();
+                if (got != (fault == "menu_takeover" ? null : path)) return 4;
+                if (early || Startup.CanResume) return 5;
+                return Startup.TakeFolder() == null ? 0 : 6;
+            }
             WorldId = fault == "same_world" ? new String('1', 32) : Guid.NewGuid().ToString("N");
             if (Trial.Token == null) return 2;
             for (int i = 0; i < 200 && Trial.AuthorizedFolder() == null; ++i) Thread.Sleep(10);
