@@ -75,8 +75,13 @@ def _validate_plan(plan: dict) -> None:
 
 _COMPARABLE = {
     "trial_id", "topic", "context", "lineage", "version", "source", "mode",
-    "start_hash", "horizon", "metric", "direction", "min_delta",
+    "start_hash", "horizon", "metric", "direction", "min_delta", "intervention",
 }
+
+
+def _intervention(plan: dict) -> str:
+    default = "airflow_tile" if plan["topic"] == "airflow" else "oxygen_diffuser"
+    return plan.get("intervention", default)
 
 
 def _match_plan(plan: dict, data: dict, required: set, extra: set) -> None:
@@ -85,7 +90,8 @@ def _match_plan(plan: dict, data: dict, required: set, extra: set) -> None:
     if data.keys() - _COMPARABLE - extra:
         raise ValueError("包含未知字段或非完整观测，请用 interrupt 归档中断")
     for field in _COMPARABLE & data.keys():
-        if _encode(data[field]) != _encode(plan[field]):
+        expected = _intervention(plan) if field == "intervention" else plan[field]
+        if _encode(data[field]) != _encode(expected):
             raise ValueError(f"{field} 与事前预测不符")
 
 
@@ -122,8 +128,11 @@ def _check_path(path: Path) -> None:
         attributes = getattr(info, "st_file_attributes", 0)
         if stat.S_ISLNK(info.st_mode) or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError("经验库路径不能经过重定向")
-        if item.parent == path.parent and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
-            raise ValueError("经验库和日志必须是独立普通文件")
+        if item.parent == path.parent:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("经验库和日志必须是独立普通文件")
+            if item != path and not path.exists():
+                raise ValueError("新经验库的日志路径已有其他文件")
 
 
 class Memory:
@@ -175,6 +184,39 @@ class Memory:
     def __exit__(self, *_):
         self.close()
 
+    def _check_origin(self, plan: dict) -> None:
+        prior = self._db.execute("""
+            SELECT json_extract(body, '$.lineage') FROM events AS prediction
+            WHERE kind = 'plan' AND json_extract(body, '$.source') = ?
+                AND json_extract(body, '$.start_hash') = ?
+                AND NOT EXISTS (
+                    SELECT 1 FROM events AS retraction
+                    WHERE retraction.trial_id = prediction.trial_id
+                        AND retraction.kind = 'withdrawal'
+                )
+        """, (plan["source"], plan["start_hash"]))
+        if any(row[0].casefold() != plan["lineage"].casefold() for row in prior):
+            raise ValueError("同一起点已经登记为其他殖民地")
+
+    def _verify_and_claim(self, plan: dict, encoded: str) -> None:
+        trial_id = plan["trial_id"]
+        result = json.loads(encoded)
+        _validate_pair(plan, result)
+        if plan["source"] == "game":
+            if ("evidence_id" not in result["control"]
+                    or self._game_verifier is None
+                    or self._game_verifier(plan, json.loads(encoded)) is not True):
+                raise ValueError("游戏实测缺少隔离宿主核验或两条独立观测编号")
+        if "evidence_id" in result["control"]:
+            try:
+                self._db.executemany(
+                    "INSERT INTO observations VALUES(?, ?)",
+                    [(result[arm]["evidence_id"], trial_id)
+                     for arm in ("control", "variant")],
+                )
+            except sqlite3.IntegrityError as error:
+                raise ValueError("观测已用于其他试验") from error
+
     def _append(self, trial_id: str, kind: str, body: dict) -> dict:
         if not _known(trial_id):
             raise ValueError("试验编号无效")
@@ -192,49 +234,21 @@ class Memory:
             if kind in events:
                 if events[kind] != encoded:
                     raise ValueError(f"{kind} 与已有记录冲突")
-            else:
-                if "withdrawal" in events:
-                    raise ValueError("已撤回的试验不能补写结果")
-                if kind in ("result", "interruption") and {"result", "interruption"} & events.keys():
-                    raise ValueError("已归档的试验不能更改结果")
-                if kind == "plan":
-                    plan = json.loads(encoded)
-                    prior = self._db.execute("""
-                        SELECT json_extract(body, '$.lineage') FROM events AS prediction
-                        WHERE kind = 'plan' AND json_extract(body, '$.source') = ?
-                            AND json_extract(body, '$.start_hash') = ?
-                            AND NOT EXISTS (
-                                SELECT 1 FROM events AS retraction
-                                WHERE retraction.trial_id = prediction.trial_id
-                                    AND retraction.kind = 'withdrawal'
-                            )
-                    """, (plan["source"], plan["start_hash"]))
-                    if any(row[0].casefold() != plan["lineage"].casefold() for row in prior):
-                        raise ValueError("同一起点已经登记为其他殖民地")
-                if kind == "result":
-                    result = json.loads(encoded)
-                    plan = json.loads(events["plan"])
-                    _validate_pair(plan, result)
-                    if plan["source"] == "game":
-                        if ("evidence_id" not in result["control"]
-                                or self._game_verifier is None
-                                or self._game_verifier(plan, json.loads(encoded)) is not True):
-                            raise ValueError("游戏实测缺少隔离宿主核验或两条独立观测编号")
-                    if "evidence_id" in result["control"]:
-                        try:
-                            self._db.executemany(
-                                "INSERT INTO observations VALUES(?, ?)",
-                                [(result[arm]["evidence_id"], trial_id)
-                                 for arm in ("control", "variant")],
-                            )
-                        except sqlite3.IntegrityError as error:
-                            raise ValueError("观测已用于其他试验") from error
-                cursor = self._db.execute(
-                    "INSERT INTO events(trial_id, kind, body) VALUES(?, ?, ?)",
-                    (trial_id, kind, encoded),
-                )
-                events[kind] = encoded
-                sequence[kind] = cursor.lastrowid
+                return self._entry(trial_id, events, sequence)
+            if "withdrawal" in events:
+                raise ValueError("已撤回的试验不能补写结果")
+            if kind in ("result", "interruption") and {"result", "interruption"} & events.keys():
+                raise ValueError("已归档的试验不能更改结果")
+            if kind == "plan":
+                self._check_origin(json.loads(encoded))
+            elif kind == "result":
+                self._verify_and_claim(json.loads(events["plan"]), encoded)
+            cursor = self._db.execute(
+                "INSERT INTO events(trial_id, kind, body) VALUES(?, ?, ?)",
+                (trial_id, kind, encoded),
+            )
+            events[kind] = encoded
+            sequence[kind] = cursor.lastrowid
             return self._entry(trial_id, events, sequence)
 
     def predict(self, plan: dict) -> dict:
@@ -316,9 +330,8 @@ class Memory:
             plan = entry["plan"]
             if any(_encode(plan[field]) != _encode(value) for field, value in condition.items()):
                 continue
-            default = "airflow_tile" if topic == "airflow" else "oxygen_diffuser"
             protocol = dict(mode=plan["mode"], horizon=plan["horizon"], min_delta=plan["min_delta"],
-                            intervention=plan.get("intervention", default))
+                            intervention=_intervention(plan))
             if any(value is not None and protocol[key] != value for key, value in filters.items()):
                 continue
             if protocol not in protocols:

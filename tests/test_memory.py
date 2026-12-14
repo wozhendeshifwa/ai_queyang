@@ -384,3 +384,21 @@ class MemoryTests(unittest.TestCase):
             observe(memory, corrected)
             self.assertEqual(assess(memory, plan)["evidence"], ["correction"])
             self.assertEqual(memory.history()[0]["plan"]["lineage"], "typo")
+
+    def test_explicit_intervention_must_match_the_frozen_intervention(self):
+        plan = prediction(intervention="paired_tiles")
+        with Memory(self.path) as memory:
+            memory.predict(plan)
+            with self.assertRaises(ValueError):
+                memory.record("t1", pair(plan, intervention="single_tile"))
+            matching = pair(plan, intervention="paired_tiles")
+            self.assertEqual(memory.record("t1", matching)["outcome"], "support")
+
+    def test_new_memory_does_not_replace_an_existing_neighbouring_file(self):
+        journal = self.path.with_name("memory.db-journal")
+        journal.write_bytes(b"belongs to another project")
+        with self.assertRaises(ValueError):
+            with Memory(self.path):
+                pass
+        self.assertEqual(journal.read_bytes(), b"belongs to another project")
+        self.assertFalse(self.path.exists())
