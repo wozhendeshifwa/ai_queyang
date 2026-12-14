@@ -14,6 +14,7 @@ namespace OniBridge
         public readonly string Session, Digest, Start, Arm, Mode, Material;
         public readonly int Gas, Barrier, Lower, Build;
         public readonly bool Survey;
+        public readonly long? StartTick;
         public bool Sandbox { get { return Mode == "sandbox"; } }
         public bool Variant { get { return Arm == "variant"; } }
 
@@ -21,7 +22,12 @@ namespace OniBridge
         {
             string[] f = text.Split(' ');
             Survey = f.Length == 12 && f[11] == "survey";
-            if ((!Survey && f.Length != 11) || f[0] != token || f[10] != source ||
+            if (!Survey && f.Length == 12)
+            {
+                if (f[3] != "sandbox" || !Regex.IsMatch(f[11], @"\A[0-9]{1,15}\z")) throw new InvalidDataException();
+                StartTick = long.Parse(f[11]);
+            }
+            if ((f.Length != 11 && f.Length != 12) || f[0] != token || f[10] != source ||
                 !Regex.IsMatch(f[1], @"\A[0-9a-f]{64}\z") ||
                 !Regex.IsMatch(f[4], @"\A[0-9a-f]{64}\z") ||
                 !Regex.IsMatch(f[9], @"\A[a-zA-Z0-9_-]{1,64}\z") ||
@@ -62,9 +68,9 @@ namespace OniBridge
         private readonly string folder;
         private readonly ITrialWorld world;
         private readonly Setup plan;
-        private readonly Row identity;
+        private Row identity;
         private readonly Stopwatch clock = Stopwatch.StartNew();
-        private readonly long start;
+        private long start;
         private long previous, co2;
         private string last;
         private bool running;
@@ -152,13 +158,19 @@ namespace OniBridge
             folder = root;
             world = scene;
             plan = new Setup(token, Read("plan"), world.Source);
+            if (!plan.StartTick.HasValue) Begin();
+        }
+
+        private void Begin()
+        {
+            clock.Restart();
             if (world.Paused || !world.Safe(plan)) { Stop("unsafe_world"); return; }
             string origin = world.Origin(plan);
             if (!plan.Survey && origin != plan.Start) { Stop("origin_mismatch"); return; }
             var state = plan.Survey ? world.Survey(plan) : world.State(plan);
             if (state == null) { Stop("invalid_site"); return; }
             identity = new Row {
-                { "source", world.Source }, { "session", token }, { "plan_hash", plan.Digest },
+                { "source", world.Source }, { "session", plan.Session }, { "plan_hash", plan.Digest },
                 { "arm", plan.Arm }, { "mode", plan.Mode }, { "start_hash", origin },
                 { "pid", Process.GetCurrentProcess().Id }, { "world_id", world.WorldId },
                 { "module", typeof(Trial).Module.ModuleVersionId.ToString("N") },
@@ -190,6 +202,13 @@ namespace OniBridge
             if (Finished) return;
             if (!Local(folder) || File.Exists(FileAt("takeover")) || !world.Safe(plan))
             { Stop("takeover_or_isolation_lost"); return; }
+            if (identity == null)
+            {
+                if (world.Tick > plan.StartTick.Value) Stop("missed_start");
+                else if (world.Tick == plan.StartTick.Value) Begin();
+                else if (clock.ElapsedMilliseconds > 900000) Stop("timeout");
+                return;
+            }
             string lease = FileAt("lease");
             if (!File.Exists(lease))
             {

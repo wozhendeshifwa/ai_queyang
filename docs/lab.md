@@ -81,6 +81,8 @@ def start_pair(report):
                     intervention="airflow_tile" if airflow else "oxygen_diffuser")
     return run_pair(decision, trial_id=trial, lineage=lineage, version=report["version"],
                     site=place["site"], start_hash=report["start_hash"],
+                    # 沙盒预留 60 至 120 个模拟秒，在相同的游戏时刻检查两组起点。
+                    start_tick=(report["tick"] // 300 + 2) * 300 if airflow else None,
                     db_path=root / "memory.db", host=host)
 
 if "state" in report:

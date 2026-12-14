@@ -270,6 +270,8 @@ def _arm(plan, arm, host, root, dll, previous):
     survey = plan.get("survey", False)
     if survey:
         fields.append("survey")
+    elif "start_tick" in plan:
+        fields.append(plan["start_tick"])
     deadline = time.monotonic() + (900 if dll else 15)
     with ExitStack() as stack:
         check_path(channel, new_root=True)
@@ -340,6 +342,8 @@ def _arm(plan, arm, host, root, dll, previous):
 
 def _observe(host, plan, root, process, channel, auth, previous, initial):
     world, arm = auth["world_id"], auth["arm"]
+    if "start_tick" in plan:
+        _require(initial["tick"] == plan["start_tick"], "missed_start")
     _require(initial["state"]["context"] == plan["context"], "conditions_mismatch")
     if previous:
         _require(previous["world_id"] != world and previous["session"] != auth["session"]
@@ -415,12 +419,17 @@ def probe(host, *, mode, fresh=True):
             return {"status": "incomplete", "reason": "invalid_or_missing_observation"}
 
 
-def run_pair(decision, *, trial_id, lineage, version, site, start_hash, db_path, host=None):
+def run_pair(decision, *, trial_id, lineage, version, site, start_hash, db_path,
+             host=None, start_tick=None):
     """Admit only a dedicated host. Existing, even interrupted, IDs are never re-launched."""
     if type(host) not in (ControlledHost, LocalHost):
         return {"status": "blocked", "reason": "independent_host_required"}
     source = "game" if type(host) is LocalHost else "controlled"
     plan = _freeze(decision, trial_id, lineage, version, site, start_hash, source)
+    if start_tick is not None:
+        if plan["mode"] != "sandbox" or type(start_tick) is not int or not 0 <= start_tick < 10**15:
+            raise ValueError("invalid_start_tick")
+        plan["start_tick"] = start_tick
     root = _run_dir(db_path, trial_id, source)
     with ExitStack() as stack:
         for directory in reversed(root.parents):

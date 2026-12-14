@@ -107,6 +107,17 @@ class ProcessTests(unittest.TestCase):
             self.assertIsNone(memory.history()[0]["result"])
         self.assertEqual(self.launched, ["control"])
 
+    def test_paired_sandbox_waits_for_exact_tick_and_rejects_late_arrival(self):
+        self.prepare("airflow")
+        pair = run_pair(**self.args, start_tick=120)
+        for arm in ("control", "variant"):
+            obs = pair["result"][arm]["measurements"]
+            self.assertEqual((obs["initial"]["tick"], obs["final"]["tick"]), (120, 420))
+        self.prepare("airflow")
+        late = run_pair(**self.args, start_tick=99)
+        self.assertEqual(late.get("reason"), "missed_start")
+        self.assertEqual(self.launched, ["control"])
+
     def test_steam_in_embedded_mono(self):
         self.prepare("airflow", "embedded")
         self.assertEqual(run_pair(**self.args)["status"], "completed")
