@@ -42,6 +42,8 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw "Controlled compilation failed ($LASTEXITCODE)" }
     & python -B -X utf8 (Join-Path $PSScriptRoot 'tests\test_bridge.py') --managed $managed --harness $harness
     if ($LASTEXITCODE -ne 0) { throw "Controlled protocol checks failed ($LASTEXITCODE)" }
+    & python -B -X utf8 (Join-Path $PSScriptRoot 'tests\test_embedded.py') --game-dir $GameDir --harness $harness
+    if ($LASTEXITCODE -ne 0) { throw "Embedded Mono checks failed ($LASTEXITCODE)" }
 }
 [ordered]@{
     artifact = $stage

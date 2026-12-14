@@ -102,8 +102,8 @@ internal sealed class Controlled : IWorld
     private static void Run()
     {
         var world = new Controlled();
-        var exchange = Exchange.Open(world);
-        if (exchange == null) throw new InvalidOperationException("no_channel");
+        var exchange = Exchange.Open(world, code => Console.Error.WriteLine("[OniBridge] " + code));
+        if (exchange == null) { Environment.ExitCode = 1; return; }
         Console.WriteLine("ready");
         long now = 0;
         string input;

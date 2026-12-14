@@ -82,6 +82,28 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(hello["status"], "idle")
         self.assertEqual(self.send("pause")["reason"], "not_armed")
 
+    def test_handshake_reports_fixed_reasons_without_path_or_identifiers(self):
+        with tempfile.TemporaryDirectory() as work:
+            token = secrets.token_hex(16)
+            env = {**os.environ, "TEMP": work, "TMP": work, "ONI_AI_SESSION": token,
+                   "ONI_AI_LINEAGE": "b" * 32}
+            root = Path(work) / ("oni-ai-" + token)
+            for reason in ("channel_missing", "channel_not_empty", "channel_ready"):
+                with self.subTest(reason=reason):
+                    if reason == "channel_not_empty":
+                        root.mkdir()
+                        (root / "occupied").touch()
+                    if reason == "channel_ready":
+                        (root / "occupied").unlink()
+                    result = subprocess.run([self.harness, managed], env=env, input="", text=True,
+                                            capture_output=True, timeout=5)
+                    self.assertEqual((root / "ready").is_file(), reason == "channel_ready")
+                    self.assertIn("[OniBridge] " + reason, result.stderr)
+                    self.assertIn("[OniBridge] drive_fixed", result.stderr)
+                    self.assertNotIn(token, result.stderr)
+                    self.assertNotIn("b" * 32, result.stderr)
+                    self.assertNotIn(work, result.stderr)
+
     def test_launch_arguments_require_exactly_one_complete_identity(self):
         with tempfile.TemporaryDirectory() as work:
             env = {**os.environ, "TEMP": work, "TMP": work}
