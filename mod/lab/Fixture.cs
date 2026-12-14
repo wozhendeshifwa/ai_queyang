@@ -22,6 +22,16 @@ namespace OniBridge
         public bool Safe(Setup plan) { return fault != "intervention" || Tick < 120; }
         public string Origin(Setup plan)
         {
+            if (!plan.Sandbox && Trial.Copy != null)
+            {
+                // Match the real WorldGen.CanLoad -> File.Open(path, FileMode.Open).
+                try
+                {
+                    using (var file = File.Open(Trial.Copy, FileMode.Open))
+                        if (!file.CanRead || file.Length == 0) return null;
+                }
+                catch (IOException) { return null; }
+            }
             if (fault == "wrong_origin") return new String('0', 64);
             return plan.Survey ? "16a0eeb0791b6c92451fd284dd9f599e0a7dbe7f6ebea6e2d2d06c7f74aec112" : plan.Start;
         }

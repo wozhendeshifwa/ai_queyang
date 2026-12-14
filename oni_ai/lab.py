@@ -275,7 +275,7 @@ def _arm(plan, arm, host, root, dll, previous):
             stream.write(" ".join(map(str, fields)))
         pin_file(channel / "plan", stack)
         if "ONI_LAB_COPY" in env:
-            pin_file(folder / "snapshot.sav", stack)
+            pin_file(local_path(workspace.export), stack)
         _write(root / (arm + "-launch.json"), auth)
         process = stack.enter_context(host.open(spec, deadline))
         stack.callback((channel / "takeover").touch)
@@ -293,12 +293,21 @@ def _arm(plan, arm, host, root, dll, previous):
         def monitor():
             nonlocal recheck
             if time.monotonic() >= recheck:
-                _protect(host, plan, root)
+                # WorldGen.CanLoad uses File.Open(path, FileMode.Open) with no sharing.
+                # Keep the export locked but leave the current copy free until loaded.
+                if "ONI_LAB_COPY" in env:
+                    scope = isolation.compare_protected(workspace.before, workspace.protected)
+                    _require(scope["ok"], scope["reason"])
+                else:
+                    _protect(host, plan, root)
                 if dll:
                     host.check_process(process)
                 recheck = time.monotonic() + 1
 
         initial = _wait(channel / "ready.json", process, deadline, monitor)
+        if "ONI_LAB_COPY" in env:
+            pin_file(folder / "snapshot.sav", stack)
+        _protect(host, plan, root)
         save = initial.pop("save", None)
         _write(root / (arm + "-before.json"), initial)
         world = initial["world_id"]

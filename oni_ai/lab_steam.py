@@ -67,14 +67,27 @@ ConvertTo-Json -InputObject $items -Compress
     raise TimeoutError("startup_timeout")
 
 
-def disposable_host(*, workspace, game_dir, build, profile, lineage):
+def _client(steam_exe):
+    if steam_exe is None:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+            steam_exe = winreg.QueryValueEx(key, "SteamExe")[0]
+    client = local_path(steam_exe)
+    check_path(client)
+    if not client.is_file() or client.name.casefold() != "steam.exe":
+        raise ValueError("invalid_client")
+    return client
+
+
+def disposable_host(*, workspace, game_dir, build, profile, lineage, steam_exe=None, windowed=False):
     """Create a LocalHost. Only run_pair and probe start a prepared Steam session."""
     from .lab import LocalHost
     if not re.fullmatch("[a-f0-9]{32}", lineage):
         raise ValueError("invalid_lineage")
     game = local_path(game_dir)
-    steam = game.parents[2] / "steam.exe"
-    check_path(steam)
+    steam = _client(steam_exe)
+    if type(windowed) is not bool:
+        raise ValueError("invalid_window_mode")
 
     @contextmanager
     def launch(spec, deadline):
@@ -84,9 +97,13 @@ def disposable_host(*, workspace, game_dir, build, profile, lineage):
         token = spec["env"]["ONI_LAB_SESSION"]
         copy = spec["env"].get("ONI_LAB_COPY")
         origin = dict(copy=copy, lineage=lineage) if copy else dict(new=True)
-        state = prepare(profile, game=game, build=build, mode="lab", disposable=True, **origin)
+        state = prepare(profile, game=game, build=build, mode="lab", disposable=True,
+                        windowed=windowed, **origin)
         try:
-            subprocess.Popen([steam, "-applaunch", "457140", "-oniLabSession", token])
+            args = [steam, "-applaunch", "457140", "-oniLabSession", token]
+            if windowed:
+                args.extend(["-screen-fullscreen", "0", "-screen-width", "1366", "-screen-height", "768"])
+            subprocess.Popen(args)
             pid = _find(game, token, min(deadline, time.monotonic() + 180))
             child = SteamGame(pid, profile, state["session"], game)
             try:

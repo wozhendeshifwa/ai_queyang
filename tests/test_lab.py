@@ -134,3 +134,21 @@ class AdmissionTests(unittest.TestCase):
             (fake / "status.json").write_text('{"status":"completed","result":{"source":"game"}}')
             with self.assertRaisesRegex(ValueError, "unverified_evidence"):
                 inspect_trial(args["db_path"], "alpha", source="game")
+
+    def test_steam_client_can_be_in_a_different_library_without_launching_it(self):
+        from oni_ai.lab import disposable_host
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            game = root / "library/steamapps/common/OxygenNotIncluded"
+            game.mkdir(parents=True)
+            client = root / "client/Steam.exe"
+            client.parent.mkdir()
+            client.write_bytes(b"inert fixture")
+            options = dict(workspace=None, game_dir=game, build=root, profile=root, lineage="a" * 32)
+            host = disposable_host(**options, steam_exe=client, windowed=True)
+            self.assertEqual(host.game_dir, game)
+            with self.assertRaises(ValueError):
+                disposable_host(**options, steam_exe=game / "steam.exe")
+            with self.assertRaises(ValueError):
+                disposable_host(**options, steam_exe=root / "other.exe")
