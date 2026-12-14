@@ -6,7 +6,14 @@ namespace OniBridge
 {
     public sealed class LocalMod : KMod.UserMod2
     {
-        public override void OnLoad(Harmony harmony) { base.OnLoad(harmony); }
+        public override void OnLoad(Harmony harmony)
+        {
+            Report("on_load");
+            base.OnLoad(harmony);
+            Report("loaded");
+        }
+
+        internal static void Report(string code) { UnityEngine.Debug.Log("[OniBridge] " + code); }
     }
 
     [HarmonyPatch(typeof(Game), "Update")]
@@ -14,6 +21,7 @@ namespace OniBridge
     {
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
         private static bool finished;
+        private static string lastStage;
         private static Exchange exchange;
         internal static NativeWorld World;
 
@@ -24,9 +32,13 @@ namespace OniBridge
             {
                 if (exchange == null)
                 {
-                    if (!NativeWorld.Ready()) return;
+                    if (lastStage == null) LocalMod.Report("first_frame");
+                    string stage = NativeWorld.Readiness();
+                    if (lastStage != stage) LocalMod.Report(stage);
+                    lastStage = stage;
+                    if (stage != "world_ready") return;
                     World = new NativeWorld();
-                    exchange = Exchange.Open(World);
+                    exchange = Exchange.Open(World, LocalMod.Report);
                     if (exchange == null) { finished = true; World = null; return; }
                 }
                 exchange.Frame(Clock.ElapsedMilliseconds);
@@ -37,7 +49,7 @@ namespace OniBridge
                 finished = true;
                 World = null;
                 exchange = null;
-                UnityEngine.Debug.LogWarning("OniBridge stopped. Inspect the game before retrying.");
+                LocalMod.Report("stopped_exception");
             }
         }
     }

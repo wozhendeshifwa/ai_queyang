@@ -14,14 +14,24 @@ namespace OniBridge
         private readonly string id = Guid.NewGuid().ToString("N");
         private bool invalidated, changingPause;
 
-        public static bool Ready()
+        public static bool Ready() { return Readiness() == "world_ready"; }
+
+        internal static string Readiness()
         {
-            return Game.Instance != null && Game.Instance.GameStarted() && !Game.Instance.IsLoading() &&
-                Grid.IsInitialized() && SaveGame.Instance != null && GameClock.Instance != null &&
-                ClusterManager.Instance != null && ClusterManager.Instance.activeWorld != null &&
-                SpeedControlScreen.Instance != null && !SaveGame.Instance.sandboxEnabled &&
-                !Game.Instance.SandboxModeActive && !Game.Instance.FastWorkersModeActive &&
-                !DebugHandler.InstantBuildMode;
+            if (Game.Instance == null) return "wait_game";
+            if (!Game.Instance.GameStarted()) return "wait_start";
+            if (Game.Instance.IsLoading()) return "wait_loading";
+            if (!Grid.IsInitialized()) return "wait_grid";
+            if (SaveGame.Instance == null) return "wait_save";
+            if (GameClock.Instance == null) return "wait_clock";
+            if (ClusterManager.Instance == null) return "wait_cluster";
+            if (ClusterManager.Instance.activeWorld == null) return "wait_world";
+            if (SpeedControlScreen.Instance == null) return "wait_controls";
+            if (SaveGame.Instance.sandboxEnabled) return "sandbox_save";
+            if (Game.Instance.SandboxModeActive) return "sandbox_active";
+            if (Game.Instance.FastWorkersModeActive) return "fast_workers";
+            if (DebugHandler.InstantBuildMode) return "instant_build";
+            return "world_ready";
         }
 
         public bool Current
@@ -39,9 +49,9 @@ namespace OniBridge
         public string WorldId { get { return id; } }
         public long Tick { get { return checked((long)Math.Floor(clock.GetTimeAsDouble() * 5)); } }
         public bool Paused { get { return controls.IsPaused; } }
-        public bool PlayerIntervened { get; private set; }
+        public long PauseChanges { get; private set; }
 
-        public void OnPauseChange() { if (!changingPause) PlayerIntervened = true; }
+        public void OnPauseChange() { if (!changingPause) ++PauseChanges; }
 
         public void Pause()
         {

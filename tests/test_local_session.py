@@ -51,6 +51,24 @@ class LocalSession(unittest.TestCase):
                        mode="ordinary", disposable=True, new=True)
         return prepare(**{**options, **updates})
 
+    def test_windowed_lab_only_changes_backed_up_screen_preferences(self):
+        self.dll.rename(self.build / "OniAiLab.dll")
+        (self.build / "mod.yaml").write_text('title: "Oni AI disposable laboratory"\nstaticID: OniAI.DisposableLab\n')
+        original = (b"ints:\r\n  FullScreen: 1\r\n  ResolutionWidth: 2560\r\n"
+                    b"  ResolutionHeight: 1440\r\n  unrelated: 1\r\n")
+        self.prefs.write_bytes(original)
+        session = self.start(mode="lab", windowed=True)
+        self.assertEqual((self.profile / ".oni-ai-session/kplayerprefs.yaml").read_bytes(), original)
+        self.assertEqual(self.prefs.read_bytes(),
+                         b"ints:\r\n  FullScreen: 0\r\n  ResolutionWidth: 1366\r\n"
+                         b"  ResolutionHeight: 768\r\n  unrelated: 1\r\n")
+        restore(self.profile, session["session"])
+        self.assertEqual(self.prefs.read_bytes(), original)
+        self.prefs.write_bytes(original + b"  FullScreen: 0\r\n")
+        with self.assertRaisesRegex(ValueError, "ambiguous_display_preferences"):
+            self.start(mode="lab", windowed=True)
+        self.assertFalse((self.profile / ".oni-ai-session").exists())
+
     def test_local_session_keeps_backups_and_restores_previous_mods_after_exit(self):
         session = self.start()
         self.assertFalse(session["guest_verified"])

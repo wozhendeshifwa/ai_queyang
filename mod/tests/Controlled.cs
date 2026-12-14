@@ -17,7 +17,7 @@ internal sealed class Controlled : IWorld
     private bool loaded = true;
     public bool Current { get { return loaded; } }
     public bool Paused { get; private set; }
-    public bool PlayerIntervened { get; private set; }
+    public long PauseChanges { get; private set; }
     public void Pause() { Paused = true; }
     public void Resume() { Paused = false; }
     private readonly HashSet<int> occupied = new HashSet<int>();
@@ -102,8 +102,8 @@ internal sealed class Controlled : IWorld
     private static void Run()
     {
         var world = new Controlled();
-        var exchange = Exchange.Open(world);
-        if (exchange == null) throw new InvalidOperationException("no_channel");
+        var exchange = Exchange.Open(world, code => Console.Error.WriteLine("[OniBridge] " + code));
+        if (exchange == null) { Environment.ExitCode = 1; return; }
         Console.WriteLine("ready");
         long now = 0;
         string input;
@@ -111,8 +111,13 @@ internal sealed class Controlled : IWorld
         {
             if (input == "player_pause")
             {
-                world.PlayerIntervened = true;
+                ++world.PauseChanges;
                 world.Pause();
+            }
+            if (input == "player_resume")
+            {
+                ++world.PauseChanges;
+                world.Resume();
             }
             if (input == "advance_one_tick") world.tick += 1;
             if (input == "advance_far") world.tick += 30;
