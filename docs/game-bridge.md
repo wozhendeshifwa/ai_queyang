@@ -20,12 +20,32 @@
 
 [完整样例](../mod/tests/sample.json) 含 5 次真实受控交接。握手后申请控制、下床铺蓝图、回读完工，最后交还控制。测试逐包复放此样例。样例中的 `event` 是在该请求前注入测试宿主的外部事件，不属于请求。样例标识只用于示例。
 
-下游可执行 `controlled_host`，唯一参数为本机 `Managed` 目录，按下述规则准备子进程环境。标准输出 `ready` 表示可投递。标准输入每行 `frame` 模拟一次主线程更新，输出 `done`。也可写入 `advance_one_tick`、`advance_far`、`co2`、`player_pause`、`emergency`、`disconnect`、`reload`、`sandbox`、`locked`、`unreachable`、`lost_resources`、`uncertain`、`removed` 或 `completed` 来演练状态变化。关闭标准输入退出。受控宿主使用手动时钟，所有回执标记 `source=controlled`，不能作为游戏证据。
+下游可执行 `controlled_host`，唯一参数为本机 `Managed` 目录，按下述规则准备子进程环境。标准输出 `ready` 表示可投递。标准输入每行 `frame` 模拟一次主线程更新，输出 `done`。也可写入 `advance_one_tick`、`advance_far`、`co2`、`player_pause`、`player_resume`、`emergency`、`disconnect`、`reload`、`sandbox`、`locked`、`unreachable`、`lost_resources`、`uncertain`、`removed` 或 `completed` 来演练状态变化。关闭标准输入退出。受控宿主使用手动时钟，所有回执标记 `source=controlled`，不能作为游戏证据。
 
 1. 仅在受信任的本地进程之间使用。两端配置相同的本机私有临时目录，Windows 的 `TEMP`、`TMP` 和 Python 的 `tempfile.gettempdir()` 应一致。调用方用 `secrets.token_hex(16)` 生成一次性会话标识。子进程环境提供 `ONI_AI_SESSION` 与 `ONI_AI_LINEAGE`，均为 32 位小写十六进制。后者为调用方分配的无身份殖民地代号，同一来源的分支共用。不要设置为系统全局变量。若由 Steam 另起进程，可以只传 `-oniAiSession <session> -oniAiLineage <lineage>` 两个启动参数。环境量和参数不能混用，重复、缺失、混入实验室标识均拒绝。
 2. 调用方独占新建 `%TEMP%\oni-ai-<session>` 空目录，并等待 `ready` 文件。路径须在本地固定盘，目录链不含重解析点。标记让同一目录无法直接重开。若环境标识缺失、目录被占用或普通游戏条件不满足，则没有可用通道。此协议依赖目录权限，不能防御能够同步篡改目录的同权限进程。会话号不证明隔离或身份。
 3. 同一目录写好临时请求，关闭后用 `Path.rename` 移为 `request.json`，一次只投递一条。桥读取并消费该文件，先写 `writing` 再原子改名为 `reply.json`。调用方核对并取走回执后才能继续。必须设置等待期限。超时、I/O 异常或结果不明时停止，先核实现场，禁止盲重投。
 4. 实际模组每次 `Game.Update` 后最多处理一条请求，只在主线程使用 Unity 对象。实际来源为 `game`，来源标识本身不能证明环境或为实验授权。
+
+### 嵌入式 Mono 参数检查
+
+`-Test` 另开本地 Python 子进程，只装入安装包的 Mono 运行时、标准库和自写受控宿主。直接调用其入口，模拟宿主没有为托管 `Main` 注册参数的情形。用真实 `Exchange.Open` 确认启动参数能在指定私有目录创建 `ready`，并拒绝重复与实验室混用。该检查不启动 Unity，也不读写游戏进程。
+
+本机已在这种嵌入方式下复现命令行含两个标识、`Environment.GetCommandLineArgs()` 却返回空数组，导致 `session_invalid_or_missing`。同一宿主读到固定盘且临时目录一致。仅在 Windows 托管参数数组为空时，用 `GetCommandLineW` 和 `CommandLineToArgvW` 读取并解析本进程的参数。标识检查、普通与实验互斥、私有空目录要求保持不变。原生游戏中未生成 `ready` 的原因仍需用阶段码和实际握手复验。
+
+### 通道未就绪时
+
+先核对[本机一次性测试会话](local-session.md)的构建、实际 PID、保存和启用模组。只查看本地游戏日志中以 `[OniBridge]` 标识的固定阶段码。不要上传原始日志、命令行、路径或代号。
+
+| 最后出现的阶段 | 现场检查 |
+| --- | --- |
+| `on_load`、`loaded` | 模组开始或完成装载。未出现 `first_frame` 时，确认已进入专用世界并检查补丁是否触发。 |
+| `first_frame`、`wait_*` | 正等待加载、网格、存档、世界、时钟或速度控制就绪。 |
+| `sandbox_save`、`sandbox_active`、`fast_workers`、`instant_build` | 当前世界不符合普通游玩入口条件。 |
+| `world_ready` | 世界检查通过。随后应有 `identity_arguments` 或 `identity_environment`。标识缺失、无效、重复或冲突时会记录对应的拒绝原因。 |
+| `drive_*`、`channel_*` | 检查宿主实际识别的磁盘类型、目录是否存在、重解析点和占用。仅固定盘上的私有空目录可用。 |
+| `channel_ready` | 已写入 `ready`。若控制器看不到，核对两个进程的本地临时目录是否一致。 |
+| `stopped_exception` | 桥处理异常，停手核查。不要删除记录或重发未决任务。 |
 
 ### 请求和回执
 
