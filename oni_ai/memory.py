@@ -95,6 +95,26 @@ def _match_plan(plan: dict, data: dict, required: set, extra: set) -> None:
             raise ValueError(f"{field} 与事前预测不符")
 
 
+def _reading(plan: dict, arm: dict) -> Fraction:
+    if (plan["source"] == "offline" and plan["metric"] == "co2_fraction"
+            and plan.get("aggregation") == "co2_ticks_per_sample"):
+        measurements = arm.get("measurements")
+        if type(measurements) is not dict:
+            raise ValueError("缺少通风观测计数")
+        count, samples = measurements.get("co2_ticks"), measurements.get("samples")
+        if (type(count) is not int or type(samples) is not int or samples != plan["horizon"]
+                or not 0 <= count <= samples or count / samples != arm["value"]):
+            raise ValueError("通风观测计数与期限或读数不一致")
+        return Fraction(count, samples)
+    return Fraction(str(arm["value"]))
+
+
+def measured_gain(plan: dict, control: dict, variant: dict) -> Fraction:
+    """Signed change in the predicted direction, before rounding or thresholding."""
+    delta = _reading(plan, variant) - _reading(plan, control)
+    return -delta if plan["direction"] == "lower" else delta
+
+
 def _validate_pair(plan: dict, result: dict) -> None:
     _match_plan(plan, result, {"source", "version", "lineage", "control", "variant"},
                 {"control", "variant", "costs", "measurements"})
@@ -105,6 +125,7 @@ def _validate_pair(plan: dict, result: dict) -> None:
         value = arm["value"]
         if not _number(value) or value < 0 or (plan["topic"] == "airflow" and value > 1):
             raise ValueError("指标观测值越界")
+        _reading(plan, arm)
         if "evidence_id" in arm:
             if not _known(arm["evidence_id"]):
                 raise ValueError("观测编号无效")
@@ -282,10 +303,7 @@ class Memory:
         if "interruption" in events:
             outcome, reason = "incomplete", json.loads(events["interruption"])["reason"]
         if result is not None:
-            # Compare the exact decimal values seen by the caller at the threshold.
-            delta = Fraction(str(result["variant"]["value"])) - Fraction(str(result["control"]["value"]))
-            if plan["direction"] == "lower":
-                delta = -delta
+            delta = measured_gain(plan, result["control"], result["variant"])
             if delta >= Fraction(str(plan["min_delta"])):
                 outcome, reason = "support", "达到事前预测的最小改善量"
             else:
