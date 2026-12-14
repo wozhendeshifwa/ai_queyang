@@ -46,8 +46,12 @@ class PlayerTests(unittest.TestCase):
     def invoke(self, op="run", *args, code=0, intercept=None):
         session = self.args[:2] if op in ("takeover", "status") else self.args
         extra = ["--steps", "1"] if op == "run" else []
-        with subprocess.Popen([*CLI, op, *session, *extra, *args], cwd=REPO,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as player:
+        command = [*CLI[:-1], "oni_ai.wire"] if op == "wire" else [*CLI, op]
+        # The protocol driver pumps frames in this thread. Wire surveys can
+        # exceed the Windows pipe buffer before the child exits.
+        with tempfile.TemporaryFile() as output, subprocess.Popen(
+                [*command, *session, *extra, *args], cwd=REPO,
+                stdout=output, stderr=subprocess.PIPE) as player:
             deadline = time.monotonic() + 10
             packet = self.root / "request.json"
             while player.poll() is None:
@@ -66,11 +70,81 @@ class PlayerTests(unittest.TestCase):
                         break
                     self.frame(event or "frame")
                 time.sleep(0.005)
-            out, err = player.communicate(timeout=5)
+            _, err = player.communicate(timeout=5)
+            output.seek(0)
+            out = output.read()
             self.assertEqual(player.returncode, code, (out, err))
             if options.show:
                 sys.stdout.buffer.write(out)
             return [json.loads(line) for line in out.splitlines()]
+
+    def test_wire_default_reads_only_then_one_command_checks_network_and_device(self):
+        span = ("--cell", "24", "--end-cell", "29")
+        view, = self.invoke("wire", *span)
+        self.assertEqual(view["wire"]["reason"], "disconnected")
+        self.assertNotIn("arm", self.requests)
+
+        def step(player, request):
+            if "connect_wire" in self.requests and request["op"] == "observe":
+                reads = self.requests[self.requests.index("connect_wire"):].count("observe")
+                return "wire_network" if reads == 1 else "wire_power"
+
+        results = self.invoke("wire", *span, "--connect", "Cuprite", intercept=step)
+        self.assertEqual([x["event"] for x in results], ["survey", "accepted", "connected", "powered"])
+        self.assertEqual(results[-1]["budget"]["actions_left"], 0)
+        self.assertEqual(results[-1]["load"]["watts_used"], 120)
+        self.assertEqual(self.requests.count("connect_wire"), 1)
+        self.invoke("wire", *span, "--connect", "Cuprite")
+        self.assertEqual(self.requests.count("connect_wire"), 1)
+
+    def test_interrupted_wire_recovers_only_the_pending_order_and_checks_power(self):
+        span = ("--cell", "24", "--end-cell", "29", "--connect", "Cuprite")
+        def stop_after_send(player, request):
+            if request["op"] == "connect_wire":
+                player.kill()
+                self.frame()
+                return True
+
+        self.invoke("wire", *span, code=1, intercept=stop_after_send)
+        self.frame("wire_network")
+        self.frame("wire_power")
+        reports = self.invoke("wire", *span)
+        self.assertEqual(reports[-1]["event"], "powered")
+        self.assertEqual(reports[-1]["budget"]["actions_left"], 0)
+        self.assertEqual(self.requests.count("connect_wire"), 1)
+
+    def test_wire_exhausted_budget_cannot_be_replenished_by_another_command(self):
+        self.invoke("run", "--actions", "0")
+        reports = self.invoke("wire", "--cell", "24", "--end-cell", "29", "--connect", "Cuprite", code=1)
+        self.assertEqual(reports[-1]["reason"], "no_order_permit")
+        self.assertNotIn("connect_wire", self.requests)
+
+    def test_wire_mismatch_and_missing_power_evidence_never_submit(self):
+        reports = self.invoke("wire", "--cell", "24", "--end-cell", "26",
+                              "--connect", "Cuprite", code=1)
+        self.assertFalse(reports[0]["ports_present"])
+        self.assertNotIn("connect_wire", self.requests)
+
+    def test_wire_same_circuit_without_draw_reports_no_power_on_timeout(self):
+        def connected_only(player, request):
+            if "connect_wire" in self.requests and request["op"] == "observe":
+                return "wire_network"
+
+        reports = self.invoke("wire", "--cell", "24", "--end-cell", "29", "--connect", "Cuprite",
+                              "--seconds", "1", code=1, intercept=connected_only)
+        self.assertEqual(reports[-1]["reason"], "power_unconfirmed")
+        self.assertTrue(reports[-2]["wire"]["same_circuit"])
+        self.assertFalse(reports[-2]["load"]["powered"])
+        self.assertEqual(self.requests.count("connect_wire"), 1)
+
+    def test_wire_power_already_available_at_first_read_still_records_connection(self):
+        def both(player, request):
+            if "connect_wire" in self.requests and request["op"] == "observe":
+                return "wire_producing"
+
+        reports = self.invoke("wire", "--cell", "24", "--end-cell", "29", "--connect", "Cuprite",
+                              intercept=both)
+        self.assertEqual([r["event"] for r in reports], ["survey", "accepted", "connected", "powered"])
 
     def test_killed_sender_recovers_receipt_then_observes_without_reissuing(self):
         def interrupt(player, request):

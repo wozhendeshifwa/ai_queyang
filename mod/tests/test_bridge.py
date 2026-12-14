@@ -74,6 +74,126 @@ class BridgeTests(unittest.TestCase):
         self.last = reply
         return reply
 
+    def test_wire_six_adjacent_finished_segments_can_still_be_disconnected(self):
+        self.send("hello")
+        survey = self.send("observe", cell=24, end_cell=29)
+        self.assertTrue(survey["ok"], survey["reason"])
+        line = survey["observation"]["wire"]
+        self.assertEqual([part["cell"] for part in line["segments"]], list(range(24, 30)))
+        self.assertFalse(line["linked"])
+        self.assertFalse(line["same_circuit"])
+        self.assertEqual(line["reason"], "disconnected")
+        self.assertEqual(survey["status"], "idle")
+
+    def test_wire_acceptance_links_network_and_power_are_separate(self):
+        self.send("hello")
+        self.send("arm")
+        span = dict(cell=24, end_cell=29)
+        obs = self.send("observe", **span)["observation"]
+        self.assertEqual([a["kind"] for a in obs["actions"]], ["connect_wire"])
+        order = self.send("connect_wire", material="Cuprite", **span)
+        self.assertEqual(order["task"]["status"], "accepted")
+        obs = self.send("observe", **span)["observation"]
+        self.assertTrue(obs["wire"]["linked"])
+        self.assertFalse(obs["wire"]["same_circuit"])
+        self.assertEqual(obs["tasks"][0]["status"], "accepted")
+        self.frame("wire_network")
+        obs = self.send("observe", **span)["observation"]
+        self.assertTrue(obs["wire"]["same_circuit"])
+        self.assertEqual(obs["tasks"][0]["status"], "completed")
+        self.assertEqual(obs["tasks"][0]["task_id"], order["seq"])
+        self.assertFalse(obs["wire"]["segments"][3]["device"]["powered"])
+        self.frame("wire_power")
+        obs = self.send("observe", **span)["observation"]
+        self.assertTrue(obs["wire"]["segments"][3]["device"]["powered"])
+        self.assertEqual(obs["wire"]["segments"][3]["device"]["watts_used"], 120)
+        self.assertEqual(obs["actions"], [])
+
+    def test_wire_recheck_rejects_breaks_other_material_hidden_and_changed_pieces(self):
+        self.send("hello")
+        self.send("arm")
+        span = dict(cell=24, end_cell=29)
+        for event, reason in [
+                ("wire_gap", "missing_wire"), ("wire_other", "mixed_material"),
+                ("wire_fog", "hidden_wire"), ("wire_partial", "partial_link"),
+                ("wire_replaced", "changed_wire"), ("wire_branch", "outside_link"),
+                ("wire_locked", "locked"), ("wire_inaccessible", "unreachable")]:
+            with self.subTest(event=event):
+                self.frame("wire_reset")
+                self.assertEqual(len(self.send("observe", **span)["observation"]["actions"]), 1)
+                self.frame(event)
+                order = self.send("connect_wire", material="Cuprite", **span)
+                self.assertEqual(order["reason"], reason)
+                self.assertEqual(self.send("observe", **span)["observation"]["tasks"], [])
+        for end in (24, 23, 30, 1025, 999999999999999):
+            self.assertEqual(self.send("observe", cell=24, end_cell=end)["reason"], "invalid_span")
+        self.assertEqual(self.send("observe", cell=31, end_cell=32)["observation"]["wire"]["reason"],
+                         "not_horizontal")
+
+    def test_wire_needs_control_current_survey_and_exact_material_and_end(self):
+        self.send("hello")
+        request = dict(cell=24, end_cell=29, material="Cuprite")
+        self.assertEqual(self.send("connect_wire", **request)["reason"], "not_armed")
+        self.send("arm")
+        self.assertEqual(self.send("connect_wire", **request)["reason"], "not_candidate")
+        self.send("observe", cell=24, end_cell=29)
+        for wrong in (dict(end_cell=28), dict(material="IronOre"), dict(cell=25)):
+            self.assertEqual(self.send("connect_wire", **(request | wrong))["reason"], "not_candidate")
+        self.frame("advance_far")
+        self.assertEqual(self.send("connect_wire", **request)["reason"], "stale_observation")
+        self.send("observe", cell=24, end_cell=29)
+        self.frame("emergency")
+        self.assertEqual(self.send("connect_wire", **request)["reason"], "emergency")
+        self.assertEqual(self.send("observe")["observation"]["tasks"], [])
+
+    def test_wire_takeover_blocks_even_an_approved_candidate(self):
+        self.send("hello")
+        self.send("arm")
+        self.send("observe", cell=24, end_cell=29)
+        (self.root / "takeover").touch()
+        refused = self.send("connect_wire", cell=24, end_cell=29, material="Cuprite")
+        self.assertEqual(refused["reason"], "stopped")
+        obs = self.send("observe", cell=24, end_cell=29)["observation"]
+        self.assertEqual(obs["wire"]["reason"], "disconnected")
+        self.assertEqual(obs["tasks"], [])
+
+    def test_wire_network_timeout_stops_and_replay_does_not_repeat(self):
+        self.send("hello")
+        self.send("arm")
+        span = dict(cell=24, end_cell=29)
+        self.send("observe", **span)
+        order = self.send("connect_wire", **span, material="Cuprite")
+        self.assertEqual(self.send("connect_wire", **span, material="Cuprite", seq=order["seq"])["reason"],
+                         "out_of_order")
+        self.assertEqual(self.send("observe", **span)["observation"]["actions"], [])
+        self.assertEqual(self.send("connect_wire", **span, material="Cuprite")["reason"], "not_candidate")
+        self.frame("advance_far")
+        view = self.send("observe", **span)
+        self.assertEqual(view["status"], "stopped")
+        self.assertEqual(len(view["observation"]["tasks"]), 1)
+        self.assertEqual(view["observation"]["tasks"][0]["reason"], "split_circuit")
+
+    def test_wire_uncertain_submission_always_requires_read_only_inspection(self):
+        self.send("hello")
+        self.send("arm")
+        self.send("observe", cell=24, end_cell=29)
+        self.frame("uncertain")
+        outcome = self.send("connect_wire", cell=24, end_cell=29, material="Cuprite")
+        self.assertEqual((outcome["reason"], outcome["status"]), ("uncertain", "stopped"))
+        self.assertTrue(self.send("observe", cell=24, end_cell=29)["observation"]["wire"]["linked"])
+        self.assertEqual(self.send("connect_wire", cell=24, end_cell=29, material="Cuprite")["reason"],
+                         "stopped")
+
+    def test_wire_invalidated_between_survey_and_order_keeps_prior_limits_and_explains_why(self):
+        self.send("hello")
+        self.send("arm")
+        self.send("observe", cell=24, end_cell=29)
+        self.frame("wire_tool_busy")
+        result = self.send("connect_wire", cell=24, end_cell=29, material="Cuprite")
+        self.assertEqual(result["reason"], "wire_tool_busy")
+        self.assertEqual(self.send("observe", cell=24, end_cell=29)["observation"]["wire"]["reason"],
+                         "wire_tool_busy")
+
     def test_explicit_session_observes_without_granting_control(self):
         hello = self.send("hello")
         self.assertTrue(hello["ok"])

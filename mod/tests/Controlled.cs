@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 using OniBridge;
 using Row = System.Collections.Generic.Dictionary<string, object>;
 
-internal sealed class Controlled : IWorld
+internal sealed class Controlled : IWorld, IWireSites
 {
     private bool co2;
     public bool Emergency { get; private set; }
@@ -22,6 +22,42 @@ internal sealed class Controlled : IWorld
     public void Resume() { Paused = false; }
     private readonly HashSet<int> occupied = new HashSet<int>();
     private bool supplied = true, completed, removed, locked, inaccessible, uncertain;
+
+    private int wireFirst = -1, wireLast = -1;
+    private bool network, power;
+    private string wireEvent;
+
+    public IWirePlan Survey(int first, int last)
+    {
+        return new WirePlan(first, last, ReadWire, () => wireEvent == "wire_tool_busy" ? wireEvent : null,
+            delegate {
+                wireFirst = first;
+                wireLast = last;
+                return !uncertain;
+            }, () => Tick);
+    }
+
+    private WirePart ReadWire(int cell)
+    {
+        bool joined = wireFirst <= cell && cell <= wireLast;
+        string probe = cell == 26 ? wireEvent : null;
+        var device = cell == 24 ? "ManualGenerator" : cell == 26 ? "Battery" :
+                     cell == 27 ? "MineralDeoxidizer" : null;
+        int circuit = joined && network ? 1 : cell;
+        return new WirePart {
+            X = cell % 32, Y = cell / 32, Identity = probe == "wire_replaced" ? 700 : cell,
+            Material = probe == "wire_other" ? "IronOre" : "Cuprite", Circuit = circuit,
+            Fault = probe == "wire_gap" ? "missing_wire" : probe == "wire_fog" ? "hidden_wire" :
+                    probe == "wire_locked" ? "locked" : probe == "wire_inaccessible" ? "unreachable" : null,
+            Branch = probe == "wire_branch", Left = joined && cell > wireFirst,
+            Right = joined && cell < wireLast || probe == "wire_partial",
+            Device = device == null ? null : new Row {
+                { "building", device }, { "power_cell", cell }, { "circuit", circuit },
+                { "powered", power }, { "watts_used", power ? 120 : 0 },
+                { "operational", power }, { "active", power }
+            }
+        };
+    }
 
     public IEnumerable<Order> Suggest(int? focus)
     {
@@ -157,6 +193,10 @@ internal sealed class Controlled : IWorld
                 world.terrain = input;
             if (input == "dig_near" || input == "dig_finishing" || input == "dig_cancelled" ||
                 input == "dig_replaced") world.digFrame = input;
+            if (input.StartsWith("wire_")) world.wireEvent = input;
+            if (input == "wire_producing") world.power = world.network = true;
+            if (input == "wire_network") world.network = true;
+            if (input == "wire_power") world.power = true;
             if (input == "completed") world.completed = true;
             if (input == "removed") world.removed = true;
             if (input == "locked") world.locked = true;

@@ -94,6 +94,17 @@ namespace OniBridge
                         return Reply("invalid_cell");
                     focus = cell;
                 }
+                IWirePlan wire = null;
+                if (command.ContainsKey("end_cell"))
+                {
+                    int end;
+                    var wires = world as IWireSites;
+                    if (wires == null || !int.TryParse(command["end_cell"], out end) ||
+                        end >= world.CellCount || end <= focus.Value || end - focus.Value >= 6)
+                        return Reply("invalid_span");
+                    wire = wires.Survey(focus.Value, end);
+                    focus = null;
+                }
                 Row target = focus.HasValue ? world.Target(focus.Value) : null;
                 if (focus.HasValue && target == null) return Reply("invalid_cell");
                 observedTick = lastTick;
@@ -105,7 +116,7 @@ namespace OniBridge
                 obs["paused"] = world.Paused;
                 obs["world_id"] = world.WorldId;
                 obs["tick"] = world.Tick;
-                if (!orders.Observe(obs, focus, !stopped && !world.Emergency)) stopped = true;
+                if (!orders.Observe(obs, focus, wire, !stopped && !world.Emergency)) stopped = true;
                 obs["takeover"] = stopped;
                 Row result = Reply("ok");
                 result["observation"] = obs;
@@ -150,7 +161,8 @@ namespace OniBridge
                 ownsPause = world.Paused;
                 return Reply(ownsPause ? "ok" : "pause_failed");
             }
-            if ((op == "resume" || op == "dig" || op == "build") && world.Emergency)
+            bool submit = op == "dig" || op == "build" || op == "connect_wire";
+            if ((op == "resume" || submit) && world.Emergency)
                 return Reply("emergency");
             if (op == "resume" && ownsPause)
             {
@@ -158,7 +170,7 @@ namespace OniBridge
                 ownsPause = false;
                 return Reply(!world.Paused ? "ok" : "resume_failed");
             }
-            if (op == "dig" || op == "build")
+            if (submit)
             {
                 Row task;
                 string outcome = orders.Submit(command, sequence, out task);
