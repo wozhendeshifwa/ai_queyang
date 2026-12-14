@@ -89,8 +89,12 @@ namespace OniBridge
 
         private static BuildingDef Unlocked(string id)
         {
-            if (Array.IndexOf(Blueprints, id) < 0 || PlanScreen.Instance == null ||
-                Research.Instance == null) return null;
+            return Array.IndexOf(Blueprints, id) < 0 ? null : MenuDefinition(id);
+        }
+
+        private static BuildingDef MenuDefinition(string id)
+        {
+            if (PlanScreen.Instance == null || Research.Instance == null) return null;
             var def = Assets.GetBuildingDef(id);
             if (def == null || !Game.IsCorrectDlcActiveForCurrentSave(def) ||
                 !def.IsAvailable() || !def.ShouldShowInBuildMenu()) return null;

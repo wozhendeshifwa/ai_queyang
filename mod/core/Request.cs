@@ -23,7 +23,7 @@ namespace OniBridge
             for (int i = 0; i < keys.Count; ++i)
             {
                 string key = keys[i].Value, value = values[i].Value;
-                bool number = key == "seq" || key == "tick" || key == "cursor" || key == "cell";
+                bool number = key == "seq" || key == "tick" || key == "cursor" || key == "cell" || key == "end_cell";
                 if (fields.ContainsKey(key) || number == (value[0] == '"')) return null;
                 fields.Add(key, value.Trim('"'));
             }
@@ -31,6 +31,11 @@ namespace OniBridge
                 !fields.ContainsKey("seq")) return null;
             if (fields["op"] == "hello") return fields.Count == 3 ? fields : null;
             if (!fields.ContainsKey("world_id") || !fields.ContainsKey("tick")) return null;
+            if (fields["op"] == "connect_wire")
+                return fields.Count == 8 && fields.ContainsKey("cell") && fields.ContainsKey("end_cell") &&
+                    fields.ContainsKey("material") ? fields : null;
+            if (fields["op"] == "observe" && fields.ContainsKey("end_cell"))
+                return fields.Count == 7 && fields.ContainsKey("cell") ? fields : null;
             if (fields["op"] == "dig" && fields.ContainsKey("purpose"))
                 return fields.Count == 7 && fields.ContainsKey("cell") && fields["purpose"] == "bed"
                     ? fields : null;

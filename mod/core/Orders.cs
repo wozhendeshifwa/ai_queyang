@@ -9,7 +9,13 @@ namespace OniBridge
     {
         public readonly int Cell;
         public readonly string Building, Material;
-        public string Kind { get { return Building == null ? "dig" : "build"; } }
+        internal readonly IWirePlan Wire;
+        public string Kind { get { return Wire != null ? "connect_wire" : Building == null ? "dig" : "build"; } }
+
+        internal Order(IWirePlan wire) : this(wire.First, null, wire.Material)
+        {
+            Wire = wire;
+        }
 
         public Order(int cell, string building = null, string material = null)
         {
@@ -22,7 +28,13 @@ namespace OniBridge
         {
             string id = Kind + "-" + Cell;
             var result = new Row { { "kind", Kind }, { "cell", Cell }, { "status", status } };
-            if (Building != null)
+            if (Wire != null)
+            {
+                result["end_cell"] = Wire.Last;
+                result["material"] = Material;
+                id += "-" + Wire.Last + "-" + Material;
+            }
+            else if (Building != null)
             {
                 result["building"] = Building;
                 result["material"] = Material;
@@ -31,6 +43,22 @@ namespace OniBridge
             result["id"] = id;
             return result;
         }
+    }
+
+    // Only the ordinary game and controlled adapters expose an existing-wire survey.
+    internal interface IWireSites
+    {
+        IWirePlan Survey(int first, int last);
+    }
+
+    internal interface IWirePlan
+    {
+        int First { get; }
+        int Last { get; }
+        string Material { get; }
+        Row Evidence { get; }
+        string Check();
+        Func<Row> Submit();
     }
 
     public interface IWorksites
@@ -68,11 +96,12 @@ namespace OniBridge
     internal sealed class Orders
     {
         private readonly IWorksites sites;
+        private bool wireSubmitted;
         private readonly List<Order> candidates = new List<Order>();
         private readonly List<Func<Row>> receipts = new List<Func<Row>>();
         public Orders(IWorksites sites) { this.sites = sites; }
 
-        public bool Observe(Row observation, int? focus, bool allow)
+        public bool Observe(Row observation, int? focus, IWirePlan wire, bool allow)
         {
             var tasks = new List<Row>();
             foreach (var read in receipts) tasks.Add(read());
@@ -81,7 +110,19 @@ namespace OniBridge
             var actions = new List<Row>();
             var bedClearance = new List<int>();
             bool certain = !tasks.Exists(task => (string)task["status"] == "unknown");
-            if (allow && certain && receipts.Count < 128)
+            bool available = allow && certain && receipts.Count < 128;
+            if (wire != null)
+            {
+                observation["wire"] = wire.Evidence;
+                if (available && !wireSubmitted && tasks.TrueForAll(t => (string)t["status"] == "completed") &&
+                    (string)wire.Evidence["reason"] == "disconnected")
+                {
+                    var order = new Order(wire);
+                    candidates.Add(order);
+                    actions.Add(order.Describe("planned"));
+                }
+            }
+            else if (available)
             {
                 foreach (var order in sites.Suggest(focus))
                 {
@@ -103,15 +144,20 @@ namespace OniBridge
             task = null;
             int cell;
             if (!int.TryParse(command["cell"], out cell)) return "invalid_cell";
+            int end = -1;
+            if (command["op"] == "connect_wire" && !int.TryParse(command["end_cell"], out end))
+                return "invalid_span";
             Order order = candidates.Find(o => o.Cell == cell && o.Kind == command["op"] &&
-                (o.Kind == "dig" || (o.Building == command["building"] && o.Material == command["material"])));
+                (o.Kind == "dig" || (o.Material == command["material"] &&
+                (o.Wire != null ? o.Wire.Last == end : o.Building == command["building"]))));
             if (order == null) return "not_candidate";
             candidates.Clear();
-            string denied = sites.Check(order);
+            string denied = order.Wire != null ? order.Wire.Check() : sites.Check(order);
             if (denied != null) return denied;
             if (command.ContainsKey("purpose") && !sites.CanClearForBed(order.Cell))
                 return "unsafe_clearance";
-            Func<Row> read = sites.Submit(order);
+            if (order.Wire != null) wireSubmitted = true;
+            Func<Row> read = order.Wire != null ? order.Wire.Submit() : sites.Submit(order);
             if (read == null) return "uncertain";
             task = order.Describe("accepted");
             task["task_id"] = sequence;

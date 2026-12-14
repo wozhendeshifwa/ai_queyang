@@ -155,7 +155,7 @@ class Bridge:
         packet = dict(op=op, session=state["session"], seq=state["seq"] + 1, **fields)
         if state["seq"]:
             packet.update(world_id=state["world_id"], tick=state["tick"])
-        if op in ("build", "dig"):
+        if op in ("build", "dig", "connect_wire"):
             if state["actions_left"] <= 0 or state["task"] or not budget(state)["ticks_left"]:
                 raise Halt("no_order_permit")
             state["actions_left"] -= 1
@@ -202,11 +202,11 @@ class Bridge:
         if reply["status"] != ("armed" if op == "arm" else state["status"]):
             raise Halt("unexpected_status")
         state.update({k: reply[k] for k in ("seq", "world_id", "tick", "status")})
-        if op in ("build", "dig"):
+        if op in ("build", "dig", "connect_wire"):
             task = reply["task"]
             if (reply["task_id"] != packet["seq"] or task["task_id"] != reply["seq"]
                     or task["status"] != "accepted" or task["kind"] != op
-                    or any(task.get(k) != packet.get(k) for k in ("cell", "building", "material"))
+                    or any(task.get(k) != packet.get(k) for k in ("cell", "end_cell", "building", "material"))
                     or task["id"] != state["decision"]["action"]["id"]):
                 raise Halt("unknown_order")
             state.update(task=task, since=reply["tick"])
