@@ -125,8 +125,20 @@ def _copy_evidence(copy):
             "copy_location": _digest(str(path).casefold().encode())}
 
 
-def prepare(profile, *, game, build, mode, disposable=False, new=False, copy=None, lineage=None):
+def _windowed_prefs(data):
+    for key, value in ((b"FullScreen", b"0"), (b"ResolutionWidth", b"1366"), (b"ResolutionHeight", b"768")):
+        pattern = rb"(?m)^([ \t]*" + key + rb":[ \t]*)[0-9]+([ \t]*\r?)$"
+        data, count = re.subn(pattern, rb"\g<1>" + value + rb"\g<2>", data)
+        if count != 1:
+            raise ValueError("ambiguous_display_preferences")
+    return data
+
+
+def prepare(profile, *, game, build, mode, disposable=False, new=False, copy=None, lineage=None,
+            windowed=False):
     profile, game, build = map(local_path, (profile, game, build))
+    if type(windowed) is not bool or (windowed and mode != "lab"):
+        raise ValueError("invalid_window_mode")
     if not disposable or new == (copy is not None) or mode not in BRIDGES:
         raise ValueError("invalid_scope")
     if (new and lineage is not None) or (not new and not re.fullmatch("[0-9a-f]{32}", lineage or "")):
@@ -153,6 +165,7 @@ def prepare(profile, *, game, build, mode, disposable=False, new=False, copy=Non
         if (profile / "mods/Local" / other).exists():
             raise ValueError("bridge_exists")
     current = {name: _read(path) for name, path in _config_paths(profile).items()}
+    prefs = _windowed_prefs(current["kplayerprefs.yaml"]) if windowed else None
     enabled = _enabled_for(current["mods.json"], mode)
     package = {name: _read(build / name) for name in (dll, "mod.yaml", "mod_info.yaml")}
     header = package["mod.yaml"].decode("utf-8-sig").splitlines()
@@ -191,6 +204,8 @@ def prepare(profile, *, game, build, mode, disposable=False, new=False, copy=Non
     pending.rename(state)
     (state / folder).rename(profile / "mods/Local" / folder)
     _replace(state, profile / "mods/mods.json", enabled, current["mods.json"])
+    if windowed:
+        _replace(state, profile / "kplayerprefs.yaml", prefs, current["kplayerprefs.yaml"])
     return {"ok": True, "reason": "prepared", **record}
 
 

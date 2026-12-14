@@ -96,13 +96,15 @@ def _match_plan(plan: dict, data: dict, required: set, extra: set) -> None:
 
 
 def _reading(plan: dict, arm: dict) -> Fraction:
-    if (plan["source"] == "offline" and plan["metric"] == "co2_fraction"
+    if (plan["metric"] == "co2_fraction"
             and plan.get("aggregation") == "co2_ticks_per_sample"):
         measurements = arm.get("measurements")
         if type(measurements) is not dict:
             raise ValueError("缺少通风观测计数")
         count, samples = measurements.get("co2_ticks"), measurements.get("samples")
-        if (type(count) is not int or type(samples) is not int or samples != plan["horizon"]
+        # The offline model records one sample per second, the game bridge records five.
+        expected = plan["horizon"] * (1 if plan["source"] == "offline" else 5)
+        if (type(count) is not int or type(samples) is not int or samples != expected
                 or not 0 <= count <= samples or count / samples != arm["value"]):
             raise ValueError("通风观测计数与期限或读数不一致")
         return Fraction(count, samples)
