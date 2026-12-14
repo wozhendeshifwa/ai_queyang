@@ -111,6 +111,13 @@ class ProcessTests(unittest.TestCase):
                 result = run_pair(**self.args)
                 self.assertEqual(result["status"], "completed" if event == "steam" else "incomplete")
 
+    def test_probe_preserves_abnormal_exit_as_incomplete(self):
+        from oni_ai.lab import probe
+
+        self.prepare("airflow", "abnormal_exit")
+        report = probe(self.args["host"], mode="sandbox")
+        self.assertEqual(report.get("reason"), "unclean_exit")
+
     def test_probe_returns_measured_coordinates_and_candidates_without_an_order(self):
         from oni_ai.lab import probe
 

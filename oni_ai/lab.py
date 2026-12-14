@@ -1,4 +1,4 @@
-"""Run one predeclared pair. No local game launcher or imported result endpoint."""
+"""Predeclared paired trials with one live, supervised process per arm."""
 
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -273,6 +273,9 @@ def _arm(plan, arm, host, root, dll, previous):
         _pin_channel(channel, stack)
         with (channel / "plan").open("x", encoding="ascii") as stream:
             stream.write(" ".join(map(str, fields)))
+        pin_file(channel / "plan", stack)
+        if "ONI_LAB_COPY" in env:
+            pin_file(folder / "snapshot.sav", stack)
         _write(root / (arm + "-launch.json"), auth)
         process = stack.enter_context(host.open(spec, deadline))
         stack.callback((channel / "takeover").touch)
@@ -284,6 +287,7 @@ def _arm(plan, arm, host, root, dll, previous):
             if "ONI_LAB_COPY" in env:
                 marker.write("\n" + env["ONI_LAB_COPY"])
         (channel / "pid.tmp").rename(channel / "pid")
+        pin_file(channel / "pid", stack)
         recheck = 0
 
         def monitor():
@@ -313,36 +317,39 @@ def _arm(plan, arm, host, root, dll, previous):
             _require(uuid.UUID(initial["module"]).bytes_le in dll, "wrong_module")
         if type(process) is SteamGame:
             process.verify_save(save)
-        if survey:
-            (channel / "ack").touch(exist_ok=False)
-            return initial
-        _require(initial["state"]["context"] == plan["context"], "conditions_mismatch")
-        if previous:
-            _require(previous["world_id"] != world and previous["session"] != session
-                     and previous["pid"] != process.pid, "reused_world")
-            _require(_encode(previous["state"]) == _encode(initial["state"])
-                     and previous["tick"] == initial["tick"], "unequal_start")
-        renewal = 0
-
-        def pulse():
-            nonlocal renewal
-            if time.monotonic() >= renewal:
-                _protect(host, plan, root)
-                if dll:
-                    host.check_process(process)
-                with (channel / "next").open("x", encoding="ascii") as stream:
-                    stream.write(world)
-                (channel / "next").replace(channel / "lease")
-                renewal = time.monotonic() + 0.5
-
-        final = _wait(channel / "result.json", process, time.monotonic() + 180, pulse)
-        _write(root / (arm + "-after.json"), final)
-        _require(all(final.get(k) == v for k, v in auth.items()), "identity_mismatch")
-        result = _measure(plan, initial, final)
+        result = initial if survey else _observe(
+            host, plan, root, process, channel, auth, previous, initial)
         (channel / "ack").touch(exist_ok=False)
     code = process.returncode if type(process) is SteamGame else process.poll()
     _require(code == 0, "unclean_exit")
     return result
+
+
+def _observe(host, plan, root, process, channel, auth, previous, initial):
+    world, arm = auth["world_id"], auth["arm"]
+    _require(initial["state"]["context"] == plan["context"], "conditions_mismatch")
+    if previous:
+        _require(previous["world_id"] != world and previous["session"] != auth["session"]
+                 and previous["pid"] != process.pid, "reused_world")
+        _require(_encode(previous["state"]) == _encode(initial["state"])
+                 and previous["tick"] == initial["tick"], "unequal_start")
+    renewal = 0
+
+    def pulse():
+        nonlocal renewal
+        if time.monotonic() >= renewal:
+            _protect(host, plan, root)
+            if type(host) is LocalHost:
+                host.check_process(process)
+            with (channel / "next").open("x", encoding="ascii") as stream:
+                stream.write(world)
+            (channel / "next").replace(channel / "lease")
+            renewal = time.monotonic() + 0.5
+
+    final = _wait(channel / "result.json", process, time.monotonic() + 180, pulse)
+    _write(root / (arm + "-after.json"), final)
+    _require(all(final.get(k) == v for k, v in auth.items()), "identity_mismatch")
+    return _measure(plan, initial, final)
 
 
 def _collect(plan, host, root, dll):

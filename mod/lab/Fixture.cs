@@ -75,7 +75,7 @@ namespace OniBridge
             string folder = Path.Combine(Path.GetTempPath(), "oni-lab-" +
                 Trial.Token);
             while (!File.Exists(Path.Combine(folder, "takeover"))) Thread.Sleep(10);
-            return 0;
+            return fault == "abnormal_exit" ? 3 : 0;
         }
     }
 }
