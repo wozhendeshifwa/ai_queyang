@@ -41,6 +41,8 @@ def status(session):
     state = _decode(path.read_bytes()) if path.exists() else {}
     result = {key: state[key] for key in ("seq", "tick", "source", "world_id", "version",
                                           "last", "map", "task", "owns_pause", "stop_reason") if key in state}
+    if not state.get("version"):
+        result.pop("source", None)
     if "actions_left" in state:
         result["budget"] = budget(state)
     if state.get("pending"):

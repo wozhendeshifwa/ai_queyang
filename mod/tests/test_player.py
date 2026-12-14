@@ -61,9 +61,10 @@ class PlayerTests(unittest.TestCase):
                         time.sleep(0.01)
                         continue
                     self.requests.append(request["op"])
-                    if intercept and intercept(player, request):
+                    event = intercept(player, request) if intercept else None
+                    if event is True:
                         break
-                    self.frame()
+                    self.frame(event or "frame")
                 time.sleep(0.005)
             out, err = player.communicate(timeout=5)
             self.assertEqual(player.returncode, code, (out, err))
@@ -237,6 +238,22 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(checked["map"]["sha256"], result["map"]["sha256"])
         self.assertEqual(checked["world_id"], "test-world")
         self.assertEqual(self.requests, ["hello", "map", "map"])
+
+    def test_fresh_target_scan_cannot_renew_expired_colony_plan(self):
+        def elapsed(player, request):
+            if request["op"] == "observe" and "cell" in request:
+                return "advance_far"
+
+        stopped, = self.invoke(code=1, intercept=elapsed)
+        self.assertEqual(stopped["reason"], "stale_colony_observation")
+        self.assertNotIn("build", self.requests)
+
+    def test_mismatched_handshake_cannot_be_reported_as_game_evidence(self):
+        self.args[-1] = "game"
+        self.invoke(code=1)
+        report, = self.invoke("status")
+        self.assertNotIn("source", report)
+        self.assertTrue(report["takeover"])
 
     def test_legal_bed_then_new_controller_reads_completion_before_replanning(self):
         accepted, = self.invoke()

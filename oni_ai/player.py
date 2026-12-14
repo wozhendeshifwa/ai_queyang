@@ -17,8 +17,11 @@ def emit(event):
     sys.stdout.buffer.flush()
 
 
-def _verify_site(bridge, action, metrics):
+def _verify_site(bridge, action, colony, observed_at):
     obs = bridge.observe(cell=action["cell"])
+    if obs["tick"] - colony["tick"] > 25 or time.monotonic() - observed_at > 5:
+        raise Halt("stale_colony_observation")
+    metrics = colony["metrics"]
     target = obs["target"]
     if (target["cell"] != action["cell"] or target["world_index"] != obs["active_world"]
             or target["visible"] <= 0 or target.get("reachable", True) is not True
@@ -76,6 +79,7 @@ def _pause(bridge, obs, op):
 
 def step(bridge, memory, args, scan):
     state = bridge.state
+    observed_at = time.monotonic()
     obs = bridge.observe()
     state.setdefault("stall_ticks", args.stall_ticks)
     state.setdefault("start_tick", obs["tick"])
@@ -93,6 +97,7 @@ def step(bridge, memory, args, scan):
             break
         record["map"] = bridge.scan_map()
         scan = False
+        observed_at = time.monotonic()
         obs = bridge.observe()
     record.update(metrics=obs["metrics"])
     if choice["kind"] == "stop":
@@ -113,7 +118,7 @@ def step(bridge, memory, args, scan):
     if state["status"] == "idle":
         bridge.send("arm")
     action = choice["action"]
-    site = _verify_site(bridge, action, obs["metrics"])
+    site = _verify_site(bridge, action, obs, observed_at)
     fields = {key: action[key] for key in ("cell", "building", "material") if key in action}
     state["decision"] = choice
     bridge.send(action["kind"], **fields)
