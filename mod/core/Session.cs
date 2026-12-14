@@ -13,7 +13,7 @@ namespace OniBridge
         bool Current { get; }
         bool Emergency { get; }
         bool Paused { get; }
-        bool PlayerIntervened { get; }
+        long PauseChanges { get; }
         void Pause();
         void Resume();
         Row Observe();
@@ -31,7 +31,7 @@ namespace OniBridge
         private int sequence;
         private long lastTick, observedTick, observedAt;
         private bool armed, stopped, ownsPause, changed;
-        private long heartbeat;
+        private long heartbeat, pauseChangesAtHello;
 
         public Session(string token, string lineage, IWorld world)
         {
@@ -58,8 +58,8 @@ namespace OniBridge
             if (changed) return;
             if (!world.Current || world.WorldId != worldId || world.Tick < lastTick)
                 changed = stopped = true;
-            else if ((sequence != 0 && milliseconds - heartbeat >= 10000) ||
-                     world.PlayerIntervened || (armed && world.Paused != ownsPause))
+            else if (sequence != 0 && (milliseconds - heartbeat >= 10000 ||
+                     world.PauseChanges != pauseChangesAtHello || (armed && world.Paused != ownsPause)))
                 stopped = true;
         }
 
@@ -79,6 +79,9 @@ namespace OniBridge
                 if (long.Parse(command["tick"], CultureInfo.InvariantCulture) != lastTick)
                     return Reply("stale_tick");
             }
+            // Loading dialogs may pause and resume before the controller connects.
+            // A current pause still blocks arm. Explicit takeover is always final.
+            if (sequence == 0) pauseChangesAtHello = world.PauseChanges;
             ++sequence;
             lastTick = world.Tick;
             if (op == "hello" || op == "observe")
@@ -136,7 +139,7 @@ namespace OniBridge
                 return Reply("stale_observation");
             if (op == "arm")
             {
-                if (armed || world.Paused || world.PlayerIntervened) return Reply("not_available");
+                if (armed || world.Paused || world.PauseChanges != pauseChangesAtHello) return Reply("not_available");
                 armed = true;
                 return Reply("ok");
             }

@@ -82,6 +82,51 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(hello["status"], "idle")
         self.assertEqual(self.send("pause")["reason"], "not_armed")
 
+    def test_launch_arguments_require_exactly_one_complete_identity(self):
+        with tempfile.TemporaryDirectory() as work:
+            env = {**os.environ, "TEMP": work, "TMP": work}
+            env.pop("ONI_AI_SESSION", None)
+            env.pop("ONI_AI_LINEAGE", None)
+            token = secrets.token_hex(16)
+            root = Path(work) / ("oni-ai-" + token)
+            root.mkdir()
+            args = ["-oniAiSession", token, "-oniAiLineage", "b" * 32]
+            for extra, launch in [
+                ({}, args[:2]), ({}, args + args[:2]),
+                ({}, [*args, "-oniLabSession", "d" * 32]),
+                ({"ONI_LAB_SESSION": "d" * 32}, args),
+                ({"ONI_LAB_COPY": "copy"}, args),
+                ({"ONI_AI_LINEAGE": "b" * 32}, args[:2]),
+                ({"ONI_AI_SESSION": token, "ONI_AI_LINEAGE": "a" * 32}, args),
+                ({"ONI_AI_SESSION": token, "ONI_AI_LINEAGE": "b" * 32}, args),
+                ({}, [*args[:3], "invalid"]),
+            ]:
+                with self.subTest(extra=extra, launch=launch):
+                    process = subprocess.run([self.harness, managed, *launch], env={**env, **extra},
+                                             input="", capture_output=True, text=True, timeout=5)
+                    self.assertNotEqual(process.returncode, 0)
+                    self.assertFalse((root / "ready").exists())
+            process = subprocess.run([self.harness, managed, "-unrelated", *args], env=env,
+                                     input="", capture_output=True, text=True, timeout=5)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertTrue((root / "ready").is_file())
+
+    def test_only_pause_changes_after_hello_latch_takeover(self):
+        self.frame("player_pause")
+        self.frame("player_resume")
+        self.assertEqual(self.send("hello")["status"], "idle")
+        self.assertTrue(self.send("arm")["ok"])
+        self.frame("player_pause")
+        self.frame("player_resume")
+        self.assertEqual(self.send("observe")["status"], "stopped")
+
+    def test_initial_pause_still_blocks_control(self):
+        self.frame("player_pause")
+        self.assertTrue(self.send("hello")["observation"]["paused"])
+        self.assertEqual(self.send("arm")["reason"], "not_available")
+        self.frame("player_resume")
+        self.assertEqual(self.send("arm")["status"], "stopped")
+
     def test_only_the_bridge_can_release_its_own_pause(self):
         self.send("hello")
         self.assertTrue(self.send("arm")["ok"])

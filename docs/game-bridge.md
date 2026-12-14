@@ -16,11 +16,13 @@
 
 ## 受控样例和接入
 
+连接 Python 控制器、查看回读证据与跨进程恢复见[经营循环](player.md)。
+
 [完整样例](../mod/tests/sample.json) 含 5 次真实受控交接。握手后申请控制、下床铺蓝图、回读完工，最后交还控制。测试逐包复放此样例。样例中的 `event` 是在该请求前注入测试宿主的外部事件，不属于请求。样例标识只用于示例。
 
 下游可执行 `controlled_host`，唯一参数为本机 `Managed` 目录，按下述规则准备子进程环境。标准输出 `ready` 表示可投递。标准输入每行 `frame` 模拟一次主线程更新，输出 `done`。也可写入 `advance_one_tick`、`advance_far`、`co2`、`player_pause`、`emergency`、`disconnect`、`reload`、`sandbox`、`locked`、`unreachable`、`lost_resources`、`uncertain`、`removed` 或 `completed` 来演练状态变化。关闭标准输入退出。受控宿主使用手动时钟，所有回执标记 `source=controlled`，不能作为游戏证据。
 
-1. 仅在受信任的本地进程之间使用。两端配置相同的本机私有临时目录，Windows 的 `TEMP`、`TMP` 和 Python 的 `tempfile.gettempdir()` 应一致。调用方用 `secrets.token_hex(16)` 生成一次性会话标识。子进程环境提供 `ONI_AI_SESSION` 与 `ONI_AI_LINEAGE`，均为 32 位小写十六进制。后者为调用方分配的无身份殖民地代号，同一来源的分支共用。不要设置为系统全局变量。
+1. 仅在受信任的本地进程之间使用。两端配置相同的本机私有临时目录，Windows 的 `TEMP`、`TMP` 和 Python 的 `tempfile.gettempdir()` 应一致。调用方用 `secrets.token_hex(16)` 生成一次性会话标识。子进程环境提供 `ONI_AI_SESSION` 与 `ONI_AI_LINEAGE`，均为 32 位小写十六进制。后者为调用方分配的无身份殖民地代号，同一来源的分支共用。不要设置为系统全局变量。若由 Steam 另起进程，可以只传 `-oniAiSession <session> -oniAiLineage <lineage>` 两个启动参数。环境量和参数不能混用，重复、缺失、混入实验室标识均拒绝。
 2. 调用方独占新建 `%TEMP%\oni-ai-<session>` 空目录，并等待 `ready` 文件。路径须在本地固定盘，目录链不含重解析点。标记让同一目录无法直接重开。若环境标识缺失、目录被占用或普通游戏条件不满足，则没有可用通道。此协议依赖目录权限，不能防御能够同步篡改目录的同权限进程。会话号不证明隔离或身份。
 3. 同一目录写好临时请求，关闭后用 `Path.rename` 移为 `request.json`，一次只投递一条。桥读取并消费该文件，先写 `writing` 再原子改名为 `reply.json`。调用方核对并取走回执后才能继续。必须设置等待期限。超时、I/O 异常或结果不明时停止，先核实现场，禁止盲重投。
 4. 实际模组每次 `Game.Update` 后最多处理一条请求，只在主线程使用 Unity 对象。实际来源为 `game`，来源标识本身不能证明环境或为实验授权。
@@ -52,7 +54,7 @@
 | `build` | `cell`、`building`、`material` | 只接受 `Bed`、`GasPermeableMembrane`、`MineralDeoxidizer`。材料为游戏提供的具体材料名。 |
 | `takeover` | 无 | 永久交还控制。无需最新回执也能直接在会话目录创建空文件 `takeover`。 |
 
-`hello`、`observe`、`map` 成功时刷新心跳。10 秒墙钟无心跳、玩家改变暂停、撤去 `ready` 或接管后不可重新申请控制。停止后可继续只读观测，桥不解暂停、不撤销游戏已受理的任务。读档、场景销毁、活动世界切换、时钟倒退或沙盒、即建、快速施工模式出现会使当前会话失效，返回 `world_changed` 或中断。恢复需新进程和新会话。
+`hello`、`observe`、`map` 成功时刷新心跳。握手前已经解除的暂停不记为接管，当前暂停仍拒绝申请。握手后 10 秒墙钟无心跳、外部改变暂停、撤去 `ready` 或接管后不可重新申请控制。停止后可继续只读观测，桥不解暂停、不撤销游戏已受理的任务。读档、场景销毁、活动世界切换、时钟倒退或沙盒、即建、快速施工模式出现会使当前会话失效，返回 `world_changed` 或中断。恢复需新进程和新会话。
 
 ### 观测和施工回读
 

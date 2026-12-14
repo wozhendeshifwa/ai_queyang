@@ -39,9 +39,9 @@ namespace OniBridge
         public string WorldId { get { return id; } }
         public long Tick { get { return checked((long)Math.Floor(clock.GetTimeAsDouble() * 5)); } }
         public bool Paused { get { return controls.IsPaused; } }
-        public bool PlayerIntervened { get; private set; }
+        public long PauseChanges { get; private set; }
 
-        public void OnPauseChange() { if (!changingPause) PlayerIntervened = true; }
+        public void OnPauseChange() { if (!changingPause) ++PauseChanges; }
 
         public void Pause()
         {

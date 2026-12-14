@@ -21,6 +21,29 @@ namespace OniBridge
         {
             string token = Environment.GetEnvironmentVariable("ONI_AI_SESSION");
             string lineage = Environment.GetEnvironmentVariable("ONI_AI_LINEAGE");
+            // Steam may launch another process without the parent's environment.
+            // Never combine two channels or accept a repeated argument.
+            if (Environment.GetEnvironmentVariable("ONI_LAB_SESSION") != null ||
+                Environment.GetEnvironmentVariable("ONI_LAB_COPY") != null) return null;
+            string[] argv = Environment.GetCommandLineArgs();
+            bool environment = token != null || lineage != null;
+            for (int i = 1; i < argv.Length; ++i)
+            {
+                if (argv[i] == "-oniLabSession") return null;
+                bool sessionArg = argv[i] == "-oniAiSession";
+                if (!sessionArg && argv[i] != "-oniAiLineage") continue;
+                if (environment || ++i == argv.Length || !Identifier(argv[i])) return null;
+                if (sessionArg)
+                {
+                    if (token != null) return null;
+                    token = argv[i];
+                }
+                else
+                {
+                    if (lineage != null) return null;
+                    lineage = argv[i];
+                }
+            }
             if (!Identifier(token) || !Identifier(lineage)) return null;
             string root = Path.Combine(Path.GetTempPath(), "oni-ai-" + token);
             if (!PrivateDirectory(root) || Directory.GetFileSystemEntries(root).Length != 0)
