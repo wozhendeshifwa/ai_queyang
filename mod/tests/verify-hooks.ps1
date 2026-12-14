@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 # Read PE metadata only. Never load the game or run a mod initializer.
-param([string]$Mod, [string]$Game)
+param([string]$Mod, [string]$Game, [switch]$Lab)
 $ErrorActionPreference = 'Stop'
 $bridge = [Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($Mod))
 $native = [Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($Game))
@@ -23,12 +23,13 @@ try {
     }
     $expected = 'Game.Update','Game.SetIsLoading','Game.OnCleanUp',
         'SpeedControlScreen.Pause','SpeedControlScreen.Unpause'
+    if ($Lab) { $expected += 'MainMenu.Update','MainMenu.ResumeGame' }
     if (Compare-Object -CaseSensitive $targets $expected) { throw 'Unexpected Harmony patch set' }
     $found = @()
     foreach ($handle in $b.TypeDefinitions) {
         $type = $b.GetTypeDefinition($handle)
         $name = $b.GetString($type.Name)
-        if ($name -cnotin 'Game','SpeedControlScreen' -or
+        if ($name -cnotin 'Game','SpeedControlScreen','MainMenu' -or
             !$type.Namespace.IsNil -or !$type.GetDeclaringType().IsNil) { continue }
         foreach ($methodHandle in $type.GetMethods()) {
             $method = $b.GetMethodDefinition($methodHandle)
