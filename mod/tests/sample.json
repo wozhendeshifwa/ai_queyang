@@ -1,0 +1,252 @@
+[
+  {
+    "request": {
+      "session": "1234567890abcdef1234567890abcdef",
+      "seq": 1,
+      "op": "hello"
+    },
+    "reply": {
+      "ok": true,
+      "reason": "ok",
+      "seq": 1,
+      "source": "controlled",
+      "session": "1234567890abcdef1234567890abcdef",
+      "world_id": "test-world",
+      "tick": 100,
+      "status": "idle",
+      "observation": {
+        "version": "controlled-1",
+        "cycle": 1,
+        "active_world": 0,
+        "cell_count": 1025,
+        "emergency": false,
+        "metrics": {
+          "oxygen_g": 1500,
+          "algae_kg": 100,
+          "dupes": 1,
+          "beds": 0,
+          "power_ok": true,
+          "food_kcal": 5000
+        },
+        "context": {
+          "lower_co2": "unknown",
+          "passage": "unknown"
+        },
+        "duplicants": [
+          {
+            "id": 1,
+            "cell": 8
+          }
+        ],
+        "buildings": [],
+        "resources_kg": {
+          "Algae": 100,
+          "SandStone": 200,
+          "Cuprite": 500
+        },
+        "source": "controlled",
+        "lineage": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "paused": false,
+        "takeover": false,
+        "world_id": "test-world",
+        "tick": 100,
+        "tasks": [],
+        "actions": [
+          {
+            "kind": "build",
+            "cell": 8,
+            "status": "planned",
+            "building": "Bed",
+            "material": "SandStone",
+            "id": "build-8-Bed-SandStone"
+          },
+          {
+            "kind": "dig",
+            "cell": 12,
+            "status": "planned",
+            "id": "dig-12"
+          },
+          {
+            "kind": "build",
+            "cell": 16,
+            "status": "planned",
+            "building": "MineralDeoxidizer",
+            "material": "Cuprite",
+            "id": "build-16-MineralDeoxidizer-Cuprite"
+          },
+          {
+            "kind": "build",
+            "cell": 20,
+            "status": "planned",
+            "building": "GasPermeableMembrane",
+            "material": "Cuprite",
+            "id": "build-20-GasPermeableMembrane-Cuprite"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "session": "1234567890abcdef1234567890abcdef",
+      "seq": 2,
+      "op": "arm",
+      "world_id": "test-world",
+      "tick": 100
+    },
+    "reply": {
+      "ok": true,
+      "reason": "ok",
+      "seq": 2,
+      "source": "controlled",
+      "session": "1234567890abcdef1234567890abcdef",
+      "world_id": "test-world",
+      "tick": 100,
+      "status": "armed"
+    }
+  },
+  {
+    "request": {
+      "session": "1234567890abcdef1234567890abcdef",
+      "seq": 3,
+      "op": "build",
+      "cell": 8,
+      "building": "Bed",
+      "material": "SandStone",
+      "world_id": "test-world",
+      "tick": 100
+    },
+    "reply": {
+      "ok": true,
+      "reason": "ok",
+      "seq": 3,
+      "source": "controlled",
+      "session": "1234567890abcdef1234567890abcdef",
+      "world_id": "test-world",
+      "tick": 100,
+      "status": "armed",
+      "task_id": 3,
+      "task": {
+        "kind": "build",
+        "cell": 8,
+        "status": "accepted",
+        "building": "Bed",
+        "material": "SandStone",
+        "id": "build-8-Bed-SandStone",
+        "task_id": 3
+      }
+    }
+  },
+  {
+    "request": {
+      "session": "1234567890abcdef1234567890abcdef",
+      "seq": 4,
+      "op": "observe",
+      "world_id": "test-world",
+      "tick": 100
+    },
+    "reply": {
+      "ok": true,
+      "reason": "ok",
+      "seq": 4,
+      "source": "controlled",
+      "session": "1234567890abcdef1234567890abcdef",
+      "world_id": "test-world",
+      "tick": 100,
+      "status": "armed",
+      "observation": {
+        "version": "controlled-1",
+        "cycle": 1,
+        "active_world": 0,
+        "cell_count": 1025,
+        "emergency": false,
+        "metrics": {
+          "oxygen_g": 1500,
+          "algae_kg": 100,
+          "dupes": 1,
+          "beds": 1,
+          "power_ok": true,
+          "food_kcal": 5000
+        },
+        "context": {
+          "lower_co2": "unknown",
+          "passage": "unknown"
+        },
+        "duplicants": [
+          {
+            "id": 1,
+            "cell": 8
+          }
+        ],
+        "buildings": [],
+        "resources_kg": {
+          "Algae": 100,
+          "SandStone": 200,
+          "Cuprite": 500
+        },
+        "source": "controlled",
+        "lineage": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "paused": false,
+        "takeover": false,
+        "world_id": "test-world",
+        "tick": 100,
+        "tasks": [
+          {
+            "kind": "build",
+            "cell": 8,
+            "status": "completed",
+            "building": "Bed",
+            "material": "SandStone",
+            "id": "build-8-Bed-SandStone",
+            "task_id": 3,
+            "reason": "observed"
+          }
+        ],
+        "actions": [
+          {
+            "kind": "dig",
+            "cell": 12,
+            "status": "planned",
+            "id": "dig-12"
+          },
+          {
+            "kind": "build",
+            "cell": 16,
+            "status": "planned",
+            "building": "MineralDeoxidizer",
+            "material": "Cuprite",
+            "id": "build-16-MineralDeoxidizer-Cuprite"
+          },
+          {
+            "kind": "build",
+            "cell": 20,
+            "status": "planned",
+            "building": "GasPermeableMembrane",
+            "material": "Cuprite",
+            "id": "build-20-GasPermeableMembrane-Cuprite"
+          }
+        ]
+      }
+    },
+    "event": "completed"
+  },
+  {
+    "request": {
+      "session": "1234567890abcdef1234567890abcdef",
+      "seq": 5,
+      "op": "takeover",
+      "world_id": "test-world",
+      "tick": 100
+    },
+    "reply": {
+      "ok": true,
+      "reason": "ok",
+      "seq": 5,
+      "source": "controlled",
+      "session": "1234567890abcdef1234567890abcdef",
+      "world_id": "test-world",
+      "tick": 100,
+      "status": "stopped"
+    }
+  }
+]
