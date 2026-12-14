@@ -333,5 +333,8 @@ if __name__ == "__main__":
     parser.add_argument("--managed", type=Path, required=True)
     parser.add_argument("--harness", type=Path, required=True)
     parser.add_argument("--show", action="store_true", help="保留每次控制器的 JSONL 输出")
+    parser.add_argument("--loop", action="store_true", help="经统一学习入口运行全部普通控制器场景")
     options, cases = parser.parse_known_args()
+    if options.loop:
+        CLI[-1:] = ["oni_ai.loop", "player"]
     unittest.main(argv=[__file__, *cases], verbosity=2)
