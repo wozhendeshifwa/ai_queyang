@@ -139,6 +139,8 @@ def _freeze(decision, trial_id, lineage, version, site, start_hash, source):
             or (branch and (type(site["material"]) is not str
                             or not re.fullmatch("[A-Za-z0-9_-]{1,64}", site["material"])))):
         raise ValueError("invalid_site")
+    if plan["topic"] == "airflow":
+        plan["aggregation"] = "co2_ticks_per_sample"
     return json.loads(_encode(plan))
 
 
@@ -224,15 +226,17 @@ def _measure(plan, initial, final):
              and type(final["samples"]) is int and final["samples"] == ticks, "incomplete_window")
     expected = "completed" if initial["arm"] == "variant" else "untouched"
     _require(final["task"] == expected, "unfinished")
+    measurements = dict(initial=initial, final=final)
     if plan["topic"] == "airflow":
         count = final["co2_ticks"]
         _require(type(count) is int and 0 <= count <= ticks, "missing_metric")
+        measurements.update(co2_ticks=count, samples=ticks)
         value = count / ticks
     else:
         value = final["oxygen_g"]
         _require(type(value) in (int, float) and 0 <= value < float("inf"), "missing_metric")
     return dict(start_hash=initial["start_hash"], horizon=plan["horizon"], value=value,
-                evidence_id=initial["session"], measurements={"initial": initial, "final": final})
+                evidence_id=initial["session"], measurements=measurements)
 
 
 def _pin_channel(channel, stack):

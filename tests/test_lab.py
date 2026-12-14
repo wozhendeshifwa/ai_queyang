@@ -152,3 +152,16 @@ class AdmissionTests(unittest.TestCase):
                 disposable_host(**options, steam_exe=game / "steam.exe")
             with self.assertRaises(ValueError):
                 disposable_host(**options, steam_exe=root / "other.exe")
+
+    def test_exactly_thirty_fewer_samples_meets_the_game_threshold(self):
+        from fractions import Fraction
+        from oni_ai.memory import measured_gain
+
+        plan = dict(source="game", horizon=60, direction="lower", metric="co2_fraction",
+                    aggregation="co2_ticks_per_sample")
+        control = dict(value=31 / 300, measurements=dict(co2_ticks=31, samples=300))
+        variant = dict(value=1 / 300, measurements=dict(co2_ticks=1, samples=300))
+        self.assertEqual(measured_gain(plan, control, variant), Fraction(1, 10))
+        variant["measurements"]["samples"] = 299
+        with self.assertRaises(ValueError):
+            measured_gain(plan, control, variant)
