@@ -307,3 +307,17 @@ class Decisions(unittest.TestCase):
         self.assertIn("异议", result["reason"])
         self.assertEqual(result["skipped"]["airflow"]["guidance"], "conflict")
         self.assertTrue(any(ref.startswith("local:") for ref in result["sources"]))
+
+    def test_changing_mode_does_not_repeat_the_same_trial_on_the_same_colony(self):
+        plan = self.choose()
+        self.assertEqual(plan["mode"], "sandbox")
+        self.memory.predict(dict(plan, trial_id="d", source="offline", version="v1",
+                                 lineage="colony", start_hash="d" * 64))
+        self.budget["modes"] = ["branch"]
+        self.assertEqual(self.choose()["kind"], "wait")
+        self.record(plan, "d", "colony", 0.2)
+        self.assertEqual(self.choose()["kind"], "wait")
+        self.obs["lineage"] = "other"
+        independent = self.choose()
+        self.assertEqual(independent["mode"], "branch")
+        self.assertEqual(independent["assessment"]["lineages"], 0)

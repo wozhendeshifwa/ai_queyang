@@ -30,12 +30,12 @@ def _complete(context):
 
 def _assess(memory, through, obs, plan):
     protocol = dict(topic=plan["topic"], source=obs["source"], version=obs["version"],
-                    context=obs["context"], mode=plan["mode"], min_delta=plan["min_delta"],
+                    context=obs["context"], min_delta=plan["min_delta"],
                     intervention=plan["intervention"], horizon=60)
-    assessment = memory.assess(**protocol, through=through)
-    # A counterexample is a reason for caution in either environment.
-    # Positive results never pool across modes.
-    caution = memory.assess(**(protocol | {"mode": None}), through=through)
+    # Switching environments cannot clear a veto or create a new lineage.
+    # Only the mode-specific assessment can supply positive evidence.
+    assessment = memory.assess(**protocol, mode=plan["mode"], through=through)
+    caution = memory.assess(**protocol, through=through)
     if caution["status"] == "suspended":
         return caution
     history = memory.history(through=through)
@@ -48,9 +48,11 @@ def _assess(memory, through, obs, plan):
                         for k, v in protocol.items())):
             return dict(assessment, status="pending", reason="先核对同源未决或中断实验",
                         evidence=[row["trial_id"]])
-    if assessment["status"] == "candidate" and any(
-            row["trial_id"] in assessment["evidence"] for row in same_origin):
-        return dict(assessment, status="repeat", reason="同源复验不能增加独立证据")
+    matching_ids = set(caution["evidence"])
+    repeated = [row["trial_id"] for row in same_origin if row["trial_id"] in matching_ids]
+    if repeated and assessment["status"] != "supported":
+        return dict(assessment, status="repeat", reason="同源复验不能增加独立证据",
+                    evidence=repeated)
     return assessment
 
 
