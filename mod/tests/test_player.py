@@ -296,6 +296,23 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(accepted["task"]["building"], "Bed")
         self.assertNotIn("dig", self.requests)
 
+    def test_dig_handoff_is_pending_across_controller_restarts(self):
+        self.frame("lost_resources")
+        accepted, = self.invoke("run", "--dig-target", "12")
+        self.frame("dig_near")
+        almost, = self.invoke()
+        self.assertGreater(almost["task"]["progress"], 0.98)
+        self.frame("dig_finishing")
+        transition, = self.invoke()
+        self.assertEqual(transition["event"], "working")
+        self.assertEqual(transition["task"]["reason"], "await_mark_removal")
+        self.frame("advance_one_tick")
+        self.frame("completed")
+        done, = self.invoke()
+        self.assertEqual(done["event"], "completed")
+        self.assertEqual(done["task"]["task_id"], accepted["task"]["task_id"])
+        self.assertEqual(self.requests.count("dig"), 1)
+
     def test_legal_bed_then_new_controller_reads_completion_before_replanning(self):
         accepted, = self.invoke()
         self.assertEqual(accepted["event"], "accepted")

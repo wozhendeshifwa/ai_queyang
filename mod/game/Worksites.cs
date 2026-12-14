@@ -206,7 +206,8 @@ namespace OniBridge
                 DigTool.PlaceDig(cell, 0);
                 var mark = Diggable.GetDiggable(cell);
                 if (mark == null || !mark.WillDigTile()) return null;
-                return () => DigStatus(mark, cell, original);
+                var receipt = new DigReadback();
+                return () => DigStatus(receipt, mark, cell, original);
             }
 
             var tags = def.DefaultElementsWithPrimary(material);
@@ -226,17 +227,14 @@ namespace OniBridge
             return new Row { { "status", status }, { "reason", reason } };
         }
 
-        private static Row DigStatus(Diggable mark, int cell, SimHashes original)
+        private Row DigStatus(DigReadback receipt, Diggable mark, int cell, SimHashes original)
         {
             if (!Loaded(cell)) return Status("unknown", "cell_unavailable");
             var current = Diggable.GetDiggable(cell);
-            if (current == null)
-            {
-                if (!Grid.Solid[cell] && !Grid.Foundation[cell] && Grid.Element[cell].id != original)
-                    return Status("completed", "tile_cleared");
-                return Status("unknown", "mark_lost");
-            }
-            if (current != mark || !current.WillDigTile()) return Status("unknown", "mark_changed");
+            bool cleared = !Grid.Solid[cell] && !Grid.Foundation[cell] && Grid.Element[cell].id != original;
+            var transition = receipt.Observe(Tick, current != null, current == mark,
+                                             current != null && current.WillDigTile(), cleared);
+            if (transition != null) return transition;
             bool reachable = current.Reachable;
             var row = reachable ? Status("accepted", "marked") : Status("blocked", "unreachable");
             row["reachable"] = reachable;
