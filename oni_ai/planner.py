@@ -41,9 +41,6 @@ def _assess(memory, through, obs, plan):
     history = memory.history(through=through)
     same_origin = [row for row in history if not row["withdrawal"]
                    and row["plan"]["lineage"].casefold() == obs["lineage"].casefold()]
-    if assessment["status"] == "candidate" and any(
-            row["trial_id"] in assessment["evidence"] for row in same_origin):
-        return dict(assessment, status="repeat", reason="同源复验不能增加独立证据")
     for row in same_origin:
         trial = row["plan"]
         if (row["outcome"] in ("pending", "incomplete")
@@ -51,6 +48,9 @@ def _assess(memory, through, obs, plan):
                         for k, v in protocol.items())):
             return dict(assessment, status="pending", reason="先核对同源未决或中断实验",
                         evidence=[row["trial_id"]])
+    if assessment["status"] == "candidate" and any(
+            row["trial_id"] in assessment["evidence"] for row in same_origin):
+        return dict(assessment, status="repeat", reason="同源复验不能增加独立证据")
     return assessment
 
 
@@ -202,7 +202,7 @@ def decide(observation: dict, *, memory: Memory, budget: dict, knowledge=None,
         research.append(idea)
     skipped = {}
     for best in sorted(research, key=lambda idea: idea["priority"], reverse=True):
-        assessment = best["assessment"]
+        assessment = dict(best["assessment"], guidance=best["guidance"], sources=best["sources"])
         topic = best["topic"]
         if assessment["status"] in ("suspended", "pending"):
             skipped[topic] = assessment
@@ -222,7 +222,7 @@ def decide(observation: dict, *, memory: Memory, budget: dict, knowledge=None,
                     step["reason"] += "，有同条件的独立复验支持"
                 step["sources"].extend(best["sources"])
                 return step
-        if cannot_test or assessment["status"] != "unknown" and assessment["status"] != "candidate":
+        if cannot_test or assessment["status"] not in ("unknown", "candidate"):
             skipped[topic] = assessment
             continue
         best["skipped"] = skipped
@@ -248,8 +248,11 @@ def decide(observation: dict, *, memory: Memory, budget: dict, knowledge=None,
     if not reason and needs_supply and (not fuel or metrics.get("power_ok") is not True):
         reason = "制氧需要可核对的供电和至少 33 kg 藻类库存及额度"
     reason = reason or cannot_test
+    if any(item["guidance"] in ("opposed", "conflict") for item in skipped.values()):
+        reason = "资料有异议，暂缓相关施工。" + reason
+    refs = [ref for item in skipped.values() for ref in item["sources"]]
     return dict(kind="wait", reason=reason or "未发现可行且值得验证的假设，继续观察",
-                skipped=skipped, sources=[])
+                skipped=skipped, sources=refs)
 
 
 def _demo(name):

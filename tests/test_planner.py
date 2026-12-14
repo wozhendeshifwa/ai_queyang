@@ -280,3 +280,30 @@ class Decisions(unittest.TestCase):
         self.assertEqual(self.choose()["topic"], "airflow")
         self.obs["metrics"]["co2_fraction"] = 0.1
         self.assertIn("藻类", self.choose()["reason"])
+
+    def test_an_unresolved_pair_has_priority_over_completed_same_origin_evidence(self):
+        plan = self.choose()
+        self.record(plan, "a", "colony", 0.1)
+        self.memory.predict(dict(plan, trial_id="pending", source="offline", version="v1",
+                                 lineage="colony", start_hash="d" * 64))
+        self.obs["actions"] = [dict(kind="build", id="air", building="GasPermeableMembrane",
+                                    material="Cuprite", status="planned", cell=9)]
+        self.budget["experiments_left"] = 0
+        self.assertEqual(self.choose()["kind"], "wait")
+        self.memory.interrupt("pending", "观测中断")
+        self.assertEqual(self.choose()["kind"], "wait")
+        self.memory.withdraw("pending", "误录")
+        self.assertEqual(self.choose()["kind"], "act")
+
+    def test_wait_explains_the_conflict_even_when_the_experiment_is_over_budget(self):
+        knowledge = Knowledge()
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "note.vtt"
+            path.write_text("WEBVTT\n\n00:00.000 --> 00:01.000\n不建议透气砖", encoding="utf-8")
+            knowledge.add_local(path)
+        self.budget["experiments_left"] = 0
+        result = self.choose(knowledge=knowledge)
+        self.assertEqual(result["kind"], "wait")
+        self.assertIn("异议", result["reason"])
+        self.assertEqual(result["skipped"]["airflow"]["guidance"], "conflict")
+        self.assertTrue(any(ref.startswith("local:") for ref in result["sources"]))
