@@ -255,6 +255,24 @@ class PlayerTests(unittest.TestCase):
         self.assertNotIn("source", report)
         self.assertTrue(report["takeover"])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows 文件共享语义")
+    def test_transient_exclusive_reply_lock_only_retries_the_read(self):
+        import _winapi
+
+        def busy(player, request):
+            if request["op"] == "build":
+                # Exclusive handle closes and removes the placeholder atomically.
+                handle = _winapi.CreateFile(str(self.root / "reply.json"), 0x40000000, 0,
+                                            0, 1, 0x04000000, 0)
+                try:
+                    time.sleep(0.15)
+                finally:
+                    _winapi.CloseHandle(handle)
+
+        accepted, = self.invoke(intercept=busy)
+        self.assertEqual(accepted["event"], "accepted")
+        self.assertEqual(self.requests.count("build"), 1)
+
     def test_legal_bed_then_new_controller_reads_completion_before_replanning(self):
         accepted, = self.invoke()
         self.assertEqual(accepted["event"], "accepted")
