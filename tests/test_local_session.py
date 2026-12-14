@@ -187,3 +187,34 @@ class LocalSession(unittest.TestCase):
             self.start()
         self.assertEqual(self.original, self.config.read_bytes())
         self.assertEqual(b"unexpected", saves.read_bytes())
+
+    def test_resume_after_an_interrupted_restore_keeps_original_evidence(self):
+        import hashlib
+        import subprocess
+        import sys
+        session = self.start()["session"]
+        generated_hash = hashlib.sha256(self.config.read_bytes()).hexdigest()
+        self.prefs.write_bytes(b"changed at exit")
+        # Stop a real child at the filesystem boundary before the second atomic replacement.
+        script = """
+import os
+import sys
+from unittest.mock import patch
+from oni_ai.local_session import restore
+
+def stop_at_preferences(event, args):
+    if event == 'os.rename' and args[1].endswith('kplayerprefs.yaml'):
+        os._exit(61)
+
+sys.addaudithook(stop_at_preferences)
+with patch('subprocess.run') as probe:
+    probe.return_value.stdout = '{"pid":0}'
+    restore(sys.argv[1], sys.argv[2])
+"""
+        with subprocess.Popen([sys.executable, "-B", "-c", script, self.profile, session]) as child:
+            self.assertEqual(61, child.wait(timeout=30))
+        self.assertEqual(self.original, self.config.read_bytes())
+        report = restore(self.profile, session)
+        self.assertEqual(generated_hash, report["after"]["mods.json"])
+        self.assertEqual(self.original, self.config.read_bytes())
+        self.assertEqual(b"strings:\n  SaveFilenameKey/: initial", self.prefs.read_bytes())

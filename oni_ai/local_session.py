@@ -53,8 +53,8 @@ def _save(path, data):
     _write(path, json.dumps(data, ensure_ascii=False, indent=2).encode())
 
 
-def _replace(target, data, expected):
-    staged = target.with_name(".oni-ai-" + secrets.token_hex(16))
+def _replace(state, target, data, expected):
+    staged = state / (".pending-" + secrets.token_hex(16))
     _write(staged, data)
     if _read(target) != expected:
         raise ValueError("config_changed")
@@ -180,7 +180,7 @@ def prepare(profile, *, game, build, mode, disposable=False, new=False, copy=Non
     _save(pending / "prepared.json", record)
     pending.rename(state)
     (state / folder).rename(profile / "mods/Local" / folder)
-    _replace(profile / "mods/mods.json", enabled, current["mods.json"])
+    _replace(state, profile / "mods/mods.json", enabled, current["mods.json"])
     return {"ok": True, "reason": "prepared", **record}
 
 
@@ -257,24 +257,31 @@ def restore(profile, session):
         raise ValueError("ambiguous_installation")
     location = mod if mod.exists() else moved
     _inspect(location, record)
-    after = {name: _read(target) for name, target in targets.items()}
-    for name, data in after.items():
+    current = {name: _read(target) for name, target in targets.items()}
+    exit_hashes = {}
+    for name, data in current.items():
         archive = state / ("after-" + name)
         if not archive.exists():
             _write(archive, data)
-        elif data not in (before[name], _read(archive)):
+        at_exit = _read(archive)
+        if data not in (before[name], at_exit):
             raise ValueError("config_changed")
+        exit_hashes[name] = _digest(at_exit)
     if location == mod:
         mod.rename(moved)
     for name, target in targets.items():
-        if after[name] != before[name]:
-            _replace(target, before[name], after[name])
+        if current[name] != before[name]:
+            _replace(state, target, before[name], current[name])
+    restored = {name: _digest(_read(target)) for name, target in targets.items()}
+    if restored != record["before"]:
+        raise ValueError("restore_changed")
     report = {"ok": True, "reason": "restored", "session": session, "process": process,
-              "restored_ns": time.time_ns(), "after": {k: _digest(v) for k, v in after.items()}}
+              "restored_ns": time.time_ns(), "after": exit_hashes, "restored": restored}
     if not (state / "restored.json").exists():
         _save(state / "restored.json", report)
     state.rename(profile / (".oni-ai-restored-" + session))
     return report
+
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
