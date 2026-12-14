@@ -144,9 +144,10 @@ def _report(entry: dict) -> dict:
                 variant=None, elapsed_ns=None)
 
 
-def trial(state: dict, decision: dict, memory: Memory, *, trial_id: str | None = None) -> dict:
+def predict_trial(state: dict, decision: dict, memory: Memory, *, trial_id: str | None = None) -> dict:
+    """Commit the prediction without observing either arm."""
     obs = observe(state)
-    snapshot = json.dumps(state, allow_nan=False)
+
     if (type(decision) is not dict or decision.get("kind", "experiment") != "experiment"
             or decision.get("topic") not in ("airflow", "oxygen")
             or decision.keys() & {"control", "variant", "result", "outcome", "withdrawal"}):
@@ -165,16 +166,22 @@ def trial(state: dict, decision: dict, memory: Memory, *, trial_id: str | None =
     for field in plan.keys() & decision.keys():
         if plan[field] != decision[field]:
             raise ValueError(f"{field} 与起点或试验方案不符")
-    existing = memory.predict(plan)
+    return memory.predict(plan)
+
+
+def trial(state: dict, decision: dict, memory: Memory, *, trial_id: str | None = None) -> dict:
+    existing = predict_trial(state, decision, memory, trial_id=trial_id)
+    plan = existing["plan"]
     if existing["withdrawal"]:
         raise ValueError("已撤回的预测不可重新执行")
     if existing["outcome"] != "pending":
         return _report(existing)
+    snapshot = json.dumps(state, allow_nan=False)
     start = perf_counter_ns()
     control = _run(snapshot, plan, False)
     variant = _run(snapshot, plan, True)
     elapsed_ns = perf_counter_ns() - start
-    result = dict(source="offline", version=VERSION, lineage=obs["lineage"],
+    result = dict(source="offline", version=VERSION, lineage=plan["lineage"],
                   control=control, variant=variant, costs=dict(elapsed_ns=elapsed_ns))
     if variant["value"] is None:
         if not variant["measurements"]["completed"]:
