@@ -32,6 +32,7 @@ class ProcessTests(unittest.TestCase):
         workspace = Workspace(manifest, [self.scope], fingerprint_protected([self.scope]), export)
         self.launched = []
         self.copies = []
+        self.acknowledged = []
 
         @contextmanager
         def launch(spec, deadline):
@@ -68,10 +69,31 @@ class ProcessTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
+                channel = Path(tempfile.gettempdir()) / ("oni-lab-" + spec["env"]["ONI_LAB_SESSION"])
+                self.acknowledged.append((channel / "ack").is_file())
                 if event == "protection":
                     self.scope.write_bytes(b"changed")
 
         self.args["host"] = ControlledHost(launch, workspace)
+
+    def test_menu_blocks_resume_before_pid_and_binds_once_unless_cancelled(self):
+        import secrets
+        import shutil
+
+        for case in ("menu_ordinary", "menu_invalid", "menu_late", "menu_takeover"):
+            with self.subTest(case=case):
+                token = secrets.token_hex(16)
+                path = Path(tempfile.gettempdir()) / ("oni-lab-" + token)
+                path.mkdir()
+                self.addCleanup(shutil.rmtree, path)
+                (path / "plan").write_bytes(b"placeholder")
+                args = [harness, managed, case]
+                if case != "menu_ordinary":
+                    args += ["-oniLabSession", token]
+                if case == "menu_invalid":
+                    args += ["-oniLabSession", token]
+                proc = subprocess.run(args, timeout=10)
+                self.assertEqual(proc.returncode, 0)
 
     def test_process_interruptions_and_wrong_origins_leave_no_pair(self):
         for event, reason in [
@@ -90,6 +112,8 @@ class ProcessTests(unittest.TestCase):
                 self.prepare("airflow", event)
                 result = run_pair(**self.args)
                 self.assertEqual((result["status"], result.get("reason")), ("incomplete", reason))
+                if event == "intervention":
+                    self.assertEqual(self.acknowledged, [False])
                 self.assertNotIn("result", result)
                 self.assertEqual(result, run_pair(**self.args))
                 self.assertFalse(self.args["db_path"].exists())
@@ -160,12 +184,37 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(result.get("reason"), "unfinished")
         self.assertNotIn("result", result)
 
+    def test_rejects_an_unpowered_or_overloaded_worksite_before_the_variant(self):
+        for event in ("unwired_site", "overload", "empty_battery"):
+            with self.subTest(event=event):
+                self.prepare("oxygen", event)
+                result = run_pair(**self.args)
+                self.assertEqual(result.get("reason"), "no_powered_diffuser_site")
+                self.assertEqual(self.launched, ["control"])
+                self.assertEqual(self.acknowledged, [False])
+
+    def test_construction_alone_does_not_prove_oxygen_delivery(self):
+        for event, reason in (("unwired", "diffuser_disconnected"),
+                              ("unpowered", "diffuser_unpowered"),
+                              ("lost_power", "diffuser_unpowered"),
+                              ("idle", "diffuser_idle"),
+                              ("zero_rate", "no_oxygen_output")):
+            with self.subTest(event=event):
+                self.prepare("oxygen", event)
+                result = run_pair(**self.args)
+                self.assertEqual(result.get("reason"), reason, result)
+                self.assertNotIn("result", result)
+                self.assertEqual(self.acknowledged, [True, True])
+
     def test_branch_uses_separate_snapshots_and_requires_ordinary_completion(self):
         self.prepare("oxygen")
         result = run_pair(**self.args)
         self.assertEqual(result["status"], "completed", result)
         self.assertEqual(result["result"]["control"]["value"], 0)
         self.assertEqual(result["result"]["variant"]["value"], 1250)
+        output = result["result"]["variant"]["measurements"]["final"]["production"]
+        self.assertEqual(output["oxygen_kg_s"], 0.5)
+        self.assertEqual(output["output_cell"], self.args["site"]["gas_cell"])
         self.assertEqual(len(set(self.copies)), 2)
         self.assertFalse(self.args["db_path"].exists())
 

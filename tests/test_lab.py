@@ -16,7 +16,7 @@ def request(root, topic="airflow"):
                        mode="sandbox", intervention="airflow_tile",
                        context={"passage": "closed", "lower_co2": "low"})
     else:
-        site = {"gas_cell": 25, "barrier_cell": 15, "lower_cell": 5,
+        site = {"gas_cell": 34, "barrier_cell": 35, "lower_cell": 25,
                 "build_cell": 24, "material": "Cuprite"}
         details = dict(metric="oxygen_g", direction="higher", min_delta=50.0,
                        mode="branch", intervention="oxygen_diffuser", context={"passage": "closed", "lower_co2": "low"})
@@ -73,6 +73,14 @@ class AdmissionTests(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     run_pair(**args, host=ControlledHost(None))
             self.assertEqual(list(Path(work).iterdir()), [])
+
+    def test_branch_measurements_must_be_at_the_diffuser_outlet(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = request(Path(work), "oxygen")
+            args["site"] = dict(build_cell=24, material="Cuprite", gas_cell=25,
+                                barrier_cell=15, lower_cell=5)
+            with self.assertRaisesRegex(ValueError, "invalid_site"):
+                run_pair(**args, host=ControlledHost(self.fail))
 
     def test_mismatched_origin_and_protection_fail_before_guest_opens(self):
         from oni_ai.isolation import fingerprint_protected, prepare_experiment
@@ -152,6 +160,36 @@ class AdmissionTests(unittest.TestCase):
                 disposable_host(**options, steam_exe=game / "steam.exe")
             with self.assertRaises(ValueError):
                 disposable_host(**options, steam_exe=root / "other.exe")
+
+    def test_exit_and_restore_failures_do_not_mask_the_original_refusal(self):
+        from unittest.mock import patch
+        from oni_ai.lab import disposable_host
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            client = root / "Steam.exe"
+            client.write_bytes(b"inert fixture")
+            host = disposable_host(workspace=None, game_dir=root, build=root, profile=root,
+                                   lineage="a" * 32, steam_exe=client)
+            spec = dict(env={"ONI_LAB_SESSION": "b" * 32}, cleanup={})
+            with (patch("oni_ai.local_session.prepare", return_value={"session": "s"}),
+                  patch("oni_ai.local_session.restore", side_effect=ValueError("process_running")),
+                  patch("oni_ai.lab_steam.subprocess.Popen"),
+                  patch("oni_ai.lab_steam._find", return_value=1),
+                  patch("oni_ai.lab_steam.SteamGame") as fake):
+                fake.return_value.close.side_effect = TimeoutError("exit_timeout")
+                with self.assertRaisesRegex(ValueError, "diffuser_idle"):
+                    with host.open(spec, 9999):
+                        raise ValueError("diffuser_idle")
+                self.assertEqual(spec["cleanup"]["exit"], "exit_timeout")
+                self.assertEqual(spec["cleanup"]["restore"], "process_running")
+                with self.assertRaisesRegex(TimeoutError, "exit_timeout"):
+                    with host.open(spec, 9999):
+                        pass
+                fake.return_value.close.side_effect = None
+                with self.assertRaisesRegex(ValueError, "process_running"):
+                    with host.open(spec, 9999):
+                        pass
 
     def test_exactly_thirty_fewer_samples_meets_the_game_threshold(self):
         from fractions import Fraction

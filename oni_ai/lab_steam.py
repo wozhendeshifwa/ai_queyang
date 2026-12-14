@@ -1,6 +1,6 @@
 """Steam launcher for a single disposable session. No account, cloud or login changes."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import re
@@ -79,6 +79,21 @@ def _client(steam_exe):
     return client
 
 
+def _on_exit(report, phase, action):
+    """Record cleanup faults without discarding a guest refusal or earlier timeout."""
+    def finish(exc_type, error, traceback):
+        try:
+            action()
+        except Exception as failure:
+            code = str(failure)
+            report[phase] = code if re.fullmatch("[a-z_]{1,48}", code) else type(failure).__name__
+            if exc_type is None:
+                raise
+        else:
+            report[phase] = "ok"
+    return finish
+
+
 def disposable_host(*, workspace, game_dir, build, profile, lineage, steam_exe=None, windowed=False):
     """Create a LocalHost. Only run_pair and probe start a prepared Steam session."""
     from .lab import LocalHost
@@ -99,18 +114,17 @@ def disposable_host(*, workspace, game_dir, build, profile, lineage, steam_exe=N
         origin = dict(copy=copy, lineage=lineage) if copy else dict(new=True)
         state = prepare(profile, game=game, build=build, mode="lab", disposable=True,
                         windowed=windowed, **origin)
-        try:
+        cleanup = spec.setdefault("cleanup", {})
+        cleanup.update(exit="unbound", restore="pending")
+        with ExitStack() as closing:
+            closing.push(_on_exit(cleanup, "restore", lambda: restore(profile, state["session"])))
             args = [steam, "-applaunch", "457140", "-oniLabSession", token]
             if windowed:
                 args.extend(["-screen-fullscreen", "0", "-screen-width", "1366", "-screen-height", "768"])
             subprocess.Popen(args)
             pid = _find(game, token, min(deadline, time.monotonic() + 180))
             child = SteamGame(pid, profile, state["session"], game)
-            try:
-                yield child
-            finally:
-                child.close()
-        finally:
-            restore(profile, state["session"])
+            closing.push(_on_exit(cleanup, "exit", child.close))
+            yield child
 
     return LocalHost(launch, workspace, game, build)
