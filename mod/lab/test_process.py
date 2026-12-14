@@ -43,7 +43,10 @@ class ProcessTests(unittest.TestCase):
                 self.copies.append(copy)
             args = [harness, managed, event]
             env = {**os.environ, **spec["env"]}
-            if event in ("steam", "mixed", "duplicate"):
+            if event in ("steam", "embedded", "mixed", "duplicate"):
+                if event == "embedded":
+                    entry = Path(__file__).resolve().parents[1] / "tests/test_embedded.py"
+                    args = [sys.executable, "-B", "-X", "utf8", entry, "--embedded", game, harness]
                 session = spec["env"]["ONI_LAB_SESSION"]
                 args.extend(["-oniLabSession", session])
                 if event != "mixed":
@@ -104,6 +107,10 @@ class ProcessTests(unittest.TestCase):
             self.assertIsNone(memory.history()[0]["result"])
         self.assertEqual(self.launched, ["control"])
 
+    def test_steam_in_embedded_mono(self):
+        self.prepare("airflow", "embedded")
+        self.assertEqual(run_pair(**self.args)["status"], "completed")
+
     def test_steam_accepts_exactly_one_session(self):
         for event in ("steam", "mixed", "duplicate"):
             with self.subTest(event=event):
@@ -156,6 +163,6 @@ class ProcessTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    harness, managed, game, build = sys.argv[1:]
-    del sys.argv[1:]
+    harness, managed, game, build = sys.argv[1:5]
+    del sys.argv[1:5]
     unittest.main(verbosity=2)

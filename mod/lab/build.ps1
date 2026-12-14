@@ -12,7 +12,7 @@ $refs = 'Assembly-CSharp','Assembly-CSharp-firstpass','0Harmony','Newtonsoft.Jso
     'netstandard','mscorlib','System','System.Core' | ForEach-Object {
         '/reference:' + (Get-Item -LiteralPath (Join-Path $managed "$_.dll")).FullName
     }
-$src = 'Trial.cs','Native.cs','../game/NativeWorld.cs','../game/Worksites.cs',
+$src = 'Trial.cs','Native.cs','../core/BridgeArguments.cs','../game/NativeWorld.cs','../game/Worksites.cs',
        '../core/Orders.cs','../core/Session.cs','../core/Request.cs','../core/GasWindow.cs' |
     ForEach-Object { (Get-Item -LiteralPath (Join-Path $PSScriptRoot $_)).FullName }
 $artifact = Join-Path $stage 'OniAiLab'
@@ -26,7 +26,8 @@ $hooks = @(& (Join-Path $PSScriptRoot '../tests/verify-hooks.ps1') -Mod $dll -Ga
 if ($Test) {
     $hostPath = Join-Path $stage 'Controlled.exe'
     $json = Join-Path $managed 'Newtonsoft.Json.dll'
-    & $csc /nologo /target:exe /warnaserror+ /utf8output "/out:$hostPath" "/reference:$json" $trial (Join-Path $PSScriptRoot 'Fixture.cs')
+    $argsSource = Join-Path $PSScriptRoot '../core/BridgeArguments.cs'
+    & $csc /nologo /target:exe /warnaserror+ /utf8output "/out:$hostPath" "/reference:$json" $trial $argsSource (Join-Path $PSScriptRoot 'Fixture.cs')
     if ($LASTEXITCODE) {throw 'Controlled build failed'}
     & python -B -X utf8 (Join-Path $PSScriptRoot 'test_process.py') $hostPath $managed $GameDir $artifact
     if ($LASTEXITCODE) {throw 'Controlled test failed'}

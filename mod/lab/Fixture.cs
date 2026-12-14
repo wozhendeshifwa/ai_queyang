@@ -5,6 +5,12 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Row = System.Collections.Generic.Dictionary<string, object>;
 
+// Same embedding harness as the ordinary bridge, running without managed Main.
+internal static class Controlled
+{
+    public static void Run() { new OniBridge.Fixture("").Run(); }
+}
+
 namespace OniBridge
 {
     internal sealed class Fixture : ITrialWorld
@@ -69,7 +75,7 @@ namespace OniBridge
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private int Run()
+        internal int Run()
         {
             WorldId = fault == "same_world" ? new String('1', 32) : Guid.NewGuid().ToString("N");
             if (Trial.Token == null) return 2;

@@ -106,7 +106,9 @@ namespace OniBridge
             if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ONI_AI_SESSION")) ||
                 !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ONI_AI_LINEAGE"))) return null;
             string token = Environment.GetEnvironmentVariable("ONI_LAB_SESSION");
-            string[] args = Environment.GetCommandLineArgs();
+            string[] args;
+            try { args = BridgeArguments.Read(); }
+            catch (Exception) { return null; }
             for (int i = 1; i < args.Length; ++i)
             {
                 if (args[i] == "-oniAiSession" || args[i] == "-oniAiLineage") return null;
