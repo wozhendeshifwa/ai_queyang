@@ -64,6 +64,13 @@ class DemoTests(unittest.TestCase):
                 self.assertLess(memory.history()[-1]["sequence"]["plan"],
                                 memory.history()[-2]["sequence"]["result"])
 
+    def test_a_checkpoint_requires_a_persistent_database(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-X", "utf8", "-m", "oni_ai.loop", "demo",
+             "--database", ":memory:", "--steps", "0"],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+
     def test_public_report_separates_decision_changes_from_any_actual_improvement(self):
         proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "oni_ai.loop", "demo"],
                               cwd=Path(__file__).resolve().parents[1], capture_output=True, check=True)
@@ -101,7 +108,7 @@ class LabTests(unittest.TestCase):
             self.assertEqual(research(sample, **options)["status"], "skipped")
             sample["mode"] = "branch"
             place = sample["state"]["sites"][0]
-            place["site"].update(build_cell=24, material="Cuprite")
+            place["site"].update(build_cell=15, material="Cuprite", barrier_cell=26, lower_cell=16)
             sample["state"]["metrics"].update(power_ok=True, algae_kg=55)
             branch = research(sample, **options)
             self.assertEqual(branch["status"], "blocked")
@@ -114,6 +121,13 @@ class LabTests(unittest.TestCase):
             self.assertEqual(research(dict(status="incomplete", reason="timeout"), **options)["status"],
                              "incomplete")
             self.assertEqual(list(Path(work).iterdir()), [])
+            sample["state"]["missing"] = []
+            for flag in ("takeover", "stale", "emergency", "paused"):
+                stopped = research(dict(sample, **{flag: True}), **options)
+                self.assertEqual(stopped["reason"], "unsafe_survey")
+                self.assertNotIn("decision", stopped)
+            invoke("demo", "--database", options["db_path"], "--steps", "0", "--json")
+            self.assertEqual(research(sample, **options)["reason"], "separate_game_database_required")
 
 
 class ReviewTests(unittest.TestCase):

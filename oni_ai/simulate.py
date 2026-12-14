@@ -170,13 +170,13 @@ def predict_trial(state: dict, decision: dict, memory: Memory, *, trial_id: str 
 
 
 def trial(state: dict, decision: dict, memory: Memory, *, trial_id: str | None = None) -> dict:
+    snapshot = json.dumps(state, allow_nan=False)
     existing = predict_trial(state, decision, memory, trial_id=trial_id)
     plan = existing["plan"]
     if existing["withdrawal"]:
         raise ValueError("已撤回的预测不可重新执行")
     if existing["outcome"] != "pending":
         return _report(existing)
-    snapshot = json.dumps(state, allow_nan=False)
     start = perf_counter_ns()
     control = _run(snapshot, plan, False)
     variant = _run(snapshot, plan, True)

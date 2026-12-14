@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 from oni_ai.benchmark import benchmark
-from oni_ai.memory import Memory
 from oni_ai.learning_report import describe, describe_review, review
+from oni_ai.memory import Memory
 from oni_ai.planner import decide
 from oni_ai.simulate import PROTOCOLS, observe, predict_trial, scenario, trial
 
@@ -43,8 +43,9 @@ def _replan(memory, unseen, through):
 
 def demo(memory, steps=None):
     """Reconstruct the original choices from the prefix visible at each turn."""
+    saved = memory.history()
     if any(not item["trial_id"].startswith("demo-v1-") or item["withdrawal"]
-           or item["plan"]["source"] != "offline" for item in memory.history()):
+           or item["plan"]["source"] != "offline" for item in saved):
         raise ValueError("需要本演示的独立经验库")
     unseen = observe(scenario(90, oxygen_g=500, co2_fraction=0.4))
     remaining = dict(actions_left=0, experiments_left=6, ticks_left=720)
@@ -63,6 +64,9 @@ def demo(memory, steps=None):
             report["decisions"].append(turn)
             if choice["kind"] == "experiment":
                 turn["trial_id"] = f"demo-v1-{state['seed']}"
+                position = len(report["trials"]) + len(selected)
+                if position < len(saved) and saved[position]["trial_id"] != turn["trial_id"]:
+                    raise ValueError("档案与演示不符")
                 entry = predict_trial(state, choice, memory, trial_id=turn["trial_id"])
                 if entry["sequence"]["plan"] != through + len(selected) + 1:
                     raise ValueError("预测顺序与演示不符")
@@ -136,6 +140,7 @@ def _site_decision(probe, lineage, memory):
 
 def research(probe, *, db_path, trial_id, lineage, host=None):
     """Select at most one real pair from a lab survey. Only lab can admit or verify a run."""
+    from oni_ai._isolation_paths import local_path
     from oni_ai.lab import LocalHost, inspect_trial, run_pair
 
     if probe.get("status") in ("blocked", "incomplete"):
@@ -143,14 +148,23 @@ def research(probe, *, db_path, trial_id, lineage, host=None):
     if (probe.get("source") != "game" or probe.get("mode") not in ("branch", "sandbox")
             or not probe.get("state") or probe["state"].get("version") != probe.get("version")):
         return dict(status="blocked", reason="game_survey_required")
+    if probe.get("status") is not None or any(
+        row.get("connected", True) is not True or row.get(flag, False) is not False
+        for row in (probe, probe["state"]) for flag in ("paused", "emergency", "takeover", "stale")
+    ):
+        return dict(status="blocked", reason="unsafe_survey")
     if probe["state"]["missing"]:
         return dict(status="blocked", reason=probe["state"]["missing"])
-    exists = Path(db_path).exists()
+    db_path = local_path(db_path, experiment=True)
+    exists = db_path.exists()
     with Memory(db_path if exists else ":memory:", read_only=exists) as memory:
-        for item in memory.history():
+        entries = memory.history()
+        if any(item["plan"]["source"] != "game" for item in entries):
+            return dict(status="blocked", reason="separate_game_database_required")
+        for item in entries:
             if item["trial_id"] == trial_id:
                 plan = item["plan"]
-                if (plan["source"] != "game" or plan["lineage"] != lineage
+                if (plan["lineage"] != lineage
                         or any(plan[k] != probe[k] for k in ("version", "start_hash", "mode"))):
                     return dict(status="blocked", reason="trial_conflict")
                 return inspect_trial(db_path, trial_id, source="game")
@@ -185,7 +199,8 @@ def main():
             report = review(args.database)
             render = describe_review
         else:
-            if args.steps is not None and (args.steps < 0 or not args.database):
+            if args.steps is not None and (args.steps < 0 or not args.database
+                                           or str(args.database) == ":memory:"):
                 parser.error("--steps 需要非负整数及 --database")
             with Memory(args.database or ":memory:") as memory:
                 report = demo(memory, args.steps)
