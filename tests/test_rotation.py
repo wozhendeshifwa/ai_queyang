@@ -185,3 +185,16 @@ class RotationTests(unittest.TestCase):
         row = next(rows)
         self.assertEqual(row["gap"], "auto_directory_changed")
         self.assertFalse(row.get("turnover"))
+
+    def test_renaming_an_auto_save_does_not_demonstrate_a_new_save(self):
+        self.autos.mkdir()
+        old = self.autos / "first.sav"
+        old.write_bytes(b"same file")
+        rows = watch(self.save, self.log, samples=2, interval=0.01)
+        self.addCleanup(rows.close)
+        next(rows)
+        old.rename(self.autos / "renamed.sav")
+        row = next(rows)
+        self.assertEqual(row["added"], ["auto_save/renamed.sav"])
+        self.assertEqual(row["removed"], ["auto_save/first.sav"])
+        self.assertFalse(row["turnover"])

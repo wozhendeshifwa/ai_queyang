@@ -94,7 +94,8 @@ def _changes(previous, files):
                        if files[k]["sha256"] != previous[k]["sha256"])
     return {"status": "changed" if added or removed or rewritten else "unchanged",
             "added": added, "removed": removed, "rewritten": rewritten,
-            "turnover": len(added) == len(removed) == 1}
+            "turnover": (len(added) == len(removed) == 1
+                         and files[added[0]]["sha256"] != previous[removed[0]]["sha256"])}
 
 
 def _resume(stream, target):
