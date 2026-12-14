@@ -44,6 +44,44 @@ class OfflineBenchmark(unittest.TestCase):
             self.assertEqual(failed["comparison"], "incomplete")
             self.assertIsNone(failed["learned"]["error"])
 
+    def test_training_costs_and_failure_are_visible_without_charging_the_unseen_group(self):
+        cases = frozen_worlds()
+        cases["train"][-1]["state"]["material_kg"] = 0
+        report = benchmark(worlds=cases)
+        sandbox, _, _, built, blocked = report["training"]
+        self.assertEqual(sandbox["mode"], "sandbox")
+        self.assertEqual(sandbox["costs"]["material_kg"], 0)
+        self.assertEqual(built["mode"], "branch")
+        self.assertEqual(built["costs"]["material_kg"], 100)
+        self.assertEqual(blocked["failure"], "construction")
+        self.assertEqual(blocked["costs"]["material_kg"], 0)
+        self.assertEqual(report["totals"]["oxygen"]["learned"]["costs"]["material_kg"], 0)
+
+    def test_unseen_airflow_actions_pay_for_construction_even_after_sandbox_training(self):
+        cases = frozen_worlds()
+        cases["unseen"][0]["state"]["material_kg"] = 0
+        report = benchmark(worlds=cases)
+        blocked, built = report["unseen"][:2]
+        self.assertEqual(blocked["learned"]["kind"], "act")
+        self.assertEqual(blocked["pair"]["failure"], "construction")
+        self.assertEqual(built["pair"]["plan"]["mode"], "branch")
+        self.assertEqual(built["learned"]["costs"]["material_kg"], 100)
+        self.assertEqual(built["learned"]["costs"]["build_ticks"], 5)
+        self.assertEqual(report["totals"]["airflow"]["learned"]["costs"]["material_kg"], 100)
+
+    def test_six_fewer_co2_readings_out_of_sixty_meet_the_exact_threshold(self):
+        cases = frozen_worlds()
+        state = cases["unseen"][0]["state"]
+        state["metrics"]["co2_fraction"] = 0.33
+        state["conductance"] = 0.11
+        row = benchmark(worlds=cases)["unseen"][0]
+        pair = row["pair"]
+        self.assertEqual(pair["control"]["measurements"]["co2_ticks"], 20)
+        self.assertEqual(pair["variant"]["measurements"]["co2_ticks"], 14)
+        self.assertEqual(pair["outcome"], "support")
+        self.assertEqual(row["learned"]["error"], 0)
+        self.assertEqual((row["comparison"], row["gain"]), ("gain", 0.1))
+
     def test_external_policy_sees_only_fixed_training_data_and_can_regress(self):
         worlds = frozen_worlds()
         train = {observe(c["state"])["lineage"] for c in worlds["train"]}

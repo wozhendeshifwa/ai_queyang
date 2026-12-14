@@ -12,10 +12,11 @@ from time import perf_counter_ns
 
 from oni_ai.memory import Memory
 
-VERSION = "offline-gas-v1"
+VERSION = "offline-gas-v2"
 PROTOCOLS = {
     "airflow": dict(mode="sandbox", metric="co2_fraction", direction="lower", min_delta=0.1,
-                    intervention="airflow_tile", reason="换透气砖应降低床边二氧化碳占比"),
+                    aggregation="co2_ticks_per_sample", intervention="airflow_tile",
+                    reason="换透气砖应降低床边二氧化碳占比"),
     "oxygen": dict(mode="branch", metric="oxygen_g", direction="higher", min_delta=50.0,
                    intervention="oxygen_diffuser", reason="新增制氧设备应提高目标区平均氧气质量"),
 }
@@ -94,7 +95,7 @@ def _run(snapshot: str, plan: dict, variant: bool) -> dict:
     construction = variant and plan["mode"] == "branch"
     delay = 5 if construction else 0
     funded = not construction or state["material_kg"] >= 100
-    completed = funded and horizon > delay
+    completed = funded and horizon >= delay
     samples = min(horizon, state["sensor_ticks"])
     running = 0
     for tick in range(horizon):
@@ -114,7 +115,7 @@ def _run(snapshot: str, plan: dict, variant: bool) -> dict:
         if tick < samples:
             oxygen_sum += oxygen
     value = (oxygen_sum if oxygen_route else co2_ticks) / horizon
-    if not completed or samples < horizon:
+    if not completed or samples < horizon or samples <= delay:
         value = None
     return dict(start_hash=_digest(state), horizon=horizon, value=value,
                 costs=dict(actions=int(variant), material_kg=100 if construction and completed else 0,
@@ -177,7 +178,9 @@ def trial(state: dict, decision: dict, memory: Memory, *, trial_id: str | None =
         if not variant["measurements"]["completed"]:
             failure, reason = "construction", "材料不足或观察期内未完成施工"
         else:
-            failure, reason = "missing", "传感器缺测，观察期不完整"
+            failure = "missing"
+            reason = ("缺少建成后的观测" if variant["costs"]["build_ticks"] == plan["horizon"]
+                      else "传感器缺测，观察期不完整")
         # Memory.interrupt accepts text only. Keep the bounded summary for audit.
         details = dict(failure=failure, control=control, variant=variant, elapsed_ns=elapsed_ns)
         entry = memory.interrupt(plan["trial_id"], reason + "\noffline-v1 " + json.dumps(details))

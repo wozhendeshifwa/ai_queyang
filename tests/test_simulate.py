@@ -43,6 +43,19 @@ class OfflineTrials(unittest.TestCase):
         self.assertEqual(self.memory.history()[0]["result"]["variant"], pair["variant"])
         self.assertLess(pair["sequence"]["plan"], pair["sequence"]["result"])
 
+    def test_offline_counted_reading_must_match_both_its_samples_and_value(self):
+        pair = trial(scenario(72), {"topic": "airflow"}, self.memory)
+        result = self.memory.history()[0]["result"]
+        with Memory(":memory:") as replay:
+            replay.predict(pair["plan"])
+            for changes in ({"samples": 59}, {"co2_ticks": 0}, {"co2_ticks": True}):
+                arm = result["control"]
+                changed_arm = dict(arm, measurements=arm["measurements"] | changes)
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    replay.record(pair["trial_id"], dict(result, control=changed_arm))
+                self.assertEqual(replay.history()[0]["outcome"], "pending")
+            self.assertEqual(replay.record(pair["trial_id"], result)["outcome"], "support")
+
     def test_equal_or_adverse_gradient_and_unseen_obstruction_can_refute_airflow(self):
         for changed, expected in (({"passage": "open"}, "equal"),
                                   ({"lower_co2": "high"}, "worse"),
@@ -77,6 +90,16 @@ class OfflineTrials(unittest.TestCase):
         self.assertEqual(pair["variant"]["measurements"]["running_ticks"], 55)
         self.assertAlmostEqual(pair["variant"]["costs"]["algae_kg"], 30.25)
         self.assertEqual(state, scenario(101, oxygen_g=700, co2_fraction=0.04))
+
+    def test_branch_ending_at_completion_spends_material_but_has_no_followup_sample(self):
+        pair = trial(scenario(33), dict(topic="oxygen", horizon=5), self.memory)
+        self.assertEqual(pair["variant"]["costs"]["build_ticks"], 5)
+        self.assertEqual(pair["variant"]["costs"]["material_kg"], 100)
+        self.assertEqual(pair["variant"]["costs"]["energy_j"], 0)
+        self.assertTrue(pair["variant"]["measurements"]["completed"])
+        self.assertIsNone(pair["variant"]["value"])
+        self.assertEqual((pair["outcome"], pair["failure"]), ("incomplete", "missing"))
+        self.assertIn("建成后", pair["reason"])
 
     def test_completed_diffuser_can_be_idle_or_run_out_of_feed(self):
         for changed, expected in (({"power_ok": False}, 0), ({"algae_kg": 0.54}, 0),

@@ -9,8 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from oni_ai.memory import Memory
-
+from oni_ai.memory import Memory, measured_gain
 from oni_ai.simulate import PROTOCOLS, observe, scenario, trial
 
 
@@ -61,15 +60,14 @@ def _predict(case: dict, memory: Memory, policy) -> dict:
 def _score(pair: dict, predictions: dict) -> dict:
     row = dict(topic=pair["plan"]["topic"], lineage=pair["plan"]["lineage"], pair=pair)
     complete = pair["outcome"] != "incomplete"
+    selected = {}
     for name, choice in predictions.items():
         build = choice["kind"] == "act"
-        arm = pair["variant"] if build else pair["control"]
+        arm = selected[name] = pair["variant"] if build else pair["control"]
         error = int(build != (pair["outcome"] == "support")) if complete else None
         row[name] = dict(choice, error=error, value=arm["value"], costs=arm["costs"])
     if complete:
-        delta = Fraction(str(row["learned"]["value"])) - Fraction(str(row["baseline"]["value"]))
-        if pair["plan"]["direction"] == "lower":
-            delta = -delta
+        delta = measured_gain(pair["plan"], selected["baseline"], selected["learned"])
         row["gain"] = float(delta)
         threshold = Fraction(str(pair["plan"]["min_delta"]))
         row["comparison"] = "gain" if delta >= threshold else "loss" if delta <= -threshold else "no_gain"
@@ -116,7 +114,9 @@ def benchmark(*, policy=None, worlds: dict | None = None) -> dict:
             for case in split["train"]:
                 pair = trial(case["state"], {"topic": case["topic"]}, memory)
                 training.append(dict(lineage=pair["plan"]["lineage"], trial_id=pair["trial_id"],
-                                     topic=case["topic"], outcome=pair["outcome"]))
+                                     topic=case["topic"], mode=pair["plan"]["mode"],
+                                     outcome=pair["outcome"], failure=pair["failure"],
+                                     costs=pair["variant"]["costs"], elapsed_ns=pair["elapsed_ns"]))
         # Freeze every choice before running even the first held-out pair.
         with Memory(empty, read_only=True) as base, Memory(learned, read_only=True) as updated:
             predictions = [
@@ -125,7 +125,8 @@ def benchmark(*, policy=None, worlds: dict | None = None) -> dict:
             ]
         with Memory(Path(work) / "evaluation.db") as evaluation:
             for case, choices in zip(split["unseen"], predictions, strict=True):
-                decision = dict(topic=case["topic"], predictions=choices)
+                # Evaluate ordinary construction, even when a sandbox informed the decision.
+                decision = dict(topic=case["topic"], mode="branch", predictions=choices)
                 pair = trial(case["state"], decision, evaluation)
                 unseen.append(_score(pair, choices))
     return dict(source="offline", split_hash=fingerprint, budget=BUDGET.copy(),
