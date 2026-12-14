@@ -79,6 +79,16 @@ def _config_paths(profile):
             "kplayerprefs.yaml": profile / "kplayerprefs.yaml"}
 
 
+def _local_version(folder):
+    # Build 766861, KMod.Local.Subscribe calls Mono String.GetHashCode on label.id.
+    # These two directory names are ASCII, so each byte is also the UTF-16 code unit.
+    lanes = [5381, 5381]
+    for index, unit in enumerate(folder.encode("ascii")):
+        lanes[index % 2] = (lanes[index % 2] * 33) ^ unit
+    unsigned = (lanes[0] + 1566083941 * lanes[1]) & 0xffffffff
+    return unsigned if unsigned < 2**31 else unsigned - 2**32
+
+
 def _enabled_for(data, mode):
     config = json.loads(data)
     if (config.get("version") != 1 or config.get("mod_load_in_progress") is not False
@@ -96,7 +106,7 @@ def _enabled_for(data, mode):
         item.update(enabled=False, enabledForDlc=[])
     folder, _, static_id, title = BRIDGES[mode]
     config["mods"].append({
-        "label": {"distribution_platform": 0, "id": folder, "title": title, "version": 0},
+        "label": {"distribution_platform": 0, "id": folder, "title": title, "version": _local_version(folder)},
         "staticID": static_id, "enabled": False, "enabledForDlc": ["", "EXPANSION1_ID"],
         "crash_count": 0, "reinstall_path": None, "status": 1,
     })
@@ -210,8 +220,13 @@ def check(profile, session, *, game, pid, save):
     _inspect(mod, record)
     config = json.loads(_read(profile / "mods/mods.json"))
     enabled = [item for item in config["mods"] if item["enabled"] or item["enabledForDlc"]]
-    if (len(enabled) != 1 or enabled[0]["staticID"] != static_id
-            or enabled[0]["label"]["id"] != folder or enabled[0]["label"]["distribution_platform"] != 0):
+    if len(enabled) != 1:
+        raise ValueError("unexpected_mod_config")
+    bridge = enabled[0]
+    label = bridge["label"]
+    if (bridge["staticID"] != static_id or bridge["status"] != 1 or bridge.get("reinstall_path")
+            or label["id"] != folder or label["distribution_platform"] != 0
+            or label["version"] != _local_version(folder)):
         raise ValueError("unexpected_mod_config")
     check_path(game / "OxygenNotIncluded.exe")
     check_path(game / "OxygenNotIncluded_Data/Managed/Assembly-CSharp.dll")

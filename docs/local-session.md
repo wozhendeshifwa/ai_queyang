@@ -56,6 +56,12 @@ python -B -X utf8 -m oni_ai.local_session check --profile $profileDir --session 
 
 此命令核对单个进程的路径、PID 和启动时间、构建和模组。新档须位于 `save_files`，写入时间不得早于进程启动。指定副本须仍匹配原起点。成功只记录本机文件摘要，`guest_verified=false` 和 `cloud_verified=false` 保留。工具不证明桥已加载、自动保存轮换、Steam 同步状态或独立来宾隔离。不可把这些文件当作实验放行依据。
 
+### 为什么本地模组会要求重启
+
+本机构建 766861 的 `KMod.Local.Subscribe`（`060087D5+002D`）把模组目录名的 Mono 字符串哈希写入 `label.version`。程序集 `mscorlib` 的 `String.GetLegacyNonRandomizedHashCode`（`06000500`）给出的普通桥值是 `1448576279`，实验桥值是 `316492735`。普通桥值也和游戏实际回写一致。清单里的语义版本另有用途。
+
+预填零值会触发 `KMod.Manager.Subscribe`（`06008851+00F9`）的版本变化判断。启用中的桥可能被标为待重装（`status=3`），需要重启。工具按当前目录名计算版本，运行核查要求 `status=1` 且无待重装路径。若仍弹出更新提示，先停手，恢复后核查内容变化、版本和模组冲突，不沿用旧 PID。
+
 ## 退出与恢复
 
 正常退出并等待进程结束。执行

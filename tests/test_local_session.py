@@ -57,6 +57,8 @@ class LocalSession(unittest.TestCase):
         self.assertFalse(session["cloud_verified"])
         config = json.loads(self.config.read_bytes())
         self.assertEqual([], config["mods"][0]["enabledForDlc"])
+        # KMod.Local.Subscribe observed on 766861. Zero triggers a pending reinstall.
+        self.assertEqual(1448576279, config["mods"][1]["label"]["version"])
         self.assertEqual(["", "EXPANSION1_ID"], config["mods"][1]["enabledForDlc"])
         self.assertEqual(b"ordinary", (self.local / "OniAiBridge/OniBridge.dll").read_bytes())
         self.assertTrue((self.profile.parent / ("oni-ai-" + session["session"])).is_dir())
@@ -133,6 +135,7 @@ class LocalSession(unittest.TestCase):
             lab(self.profile / "cloud_save_files/123.sav")
         session = lab(variant)
         self.assertEqual("f" * 32, session["lineage"])
+        self.assertEqual(316492735, json.loads(self.config.read_bytes())["mods"][-1]["label"]["version"])
         self.assertEqual(pair["source_sha256"], session["copy_sha256"])
         self.assertFalse((self.local / "OniAiBridge").exists())
         self.assertTrue((self.local / "OniAiLab/OniAiLab.dll").is_file())
@@ -165,6 +168,12 @@ class LocalSession(unittest.TestCase):
         self.assertFalse(result["cloud_verified"])
         self.assertNotIn(str(self.profile), json.dumps(result))
         self.assertTrue(list((self.profile / ".oni-ai-session").glob("check-*.json")))
+        active = json.loads(self.config.read_bytes())
+        bridge = active["mods"][-1]
+        bridge.update(status=3, reinstall_path=str(self.local / "OniAiBridge"))
+        self.config.write_text(json.dumps(active))
+        with self.assertRaisesRegex(ValueError, "unexpected_mod_config"):
+            audit(fresh)
         with self.assertRaisesRegex(ValueError, "game_running"):
             restore(self.profile, session["session"])
 
