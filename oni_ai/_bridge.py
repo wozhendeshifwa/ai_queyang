@@ -169,11 +169,16 @@ class Bridge:
         packet = state["pending"]
         op = packet["op"]
         deadline = time.monotonic() + self.timeout
-        while not self.reply.is_file():
-            if time.monotonic() >= deadline:
-                raise Halt("timeout")
-            time.sleep(0.01)
-        data = self.reply.read_bytes()
+        while True:
+            try:
+                data = self.reply.read_bytes()
+                break
+            except (FileNotFoundError, PermissionError):
+                # A Windows rename can become visible before the final handle
+                # is released. Wait for this one reply, never publish again.
+                if time.monotonic() >= deadline:
+                    raise Halt("timeout")
+                time.sleep(0.01)
         reply = _decode(data)
         if (reply.get("session") != state["session"] or reply.get("source") != state["source"]
                 or type(reply.get("seq")) is not int

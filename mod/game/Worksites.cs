@@ -50,6 +50,43 @@ namespace OniBridge
             return false;
         }
 
+        private BedCell ExpansionCell(int origin, int x, int y)
+        {
+            if (!Grid.IsCellOffsetValid(origin, x, y)) return BedCell.Unsafe;
+            int cell = Grid.OffsetCell(origin, x, y);
+            if (!Site(cell) || Grid.Foundation[cell] || !(Grid.Temperature[cell] >= 280 &&
+                Grid.Temperature[cell] <= 310)) return BedCell.Unsafe;
+            for (int layer = 0; layer < (int)ObjectLayer.NumLayers; ++layer)
+                if (Grid.Objects[cell, layer] != null) return BedCell.Unsafe;
+            var element = Grid.Element[cell];
+            if (!Grid.Solid[cell])
+                return element.id == SimHashes.Oxygen && Grid.Mass[cell] >= 0.5f
+                    ? BedCell.Oxygen : BedCell.Unsafe;
+            if (!element.IsSolid || Diggable.GetDiggable(cell) != null) return BedCell.Unsafe;
+            if (element.id == SimHashes.SandStone) return BedCell.Sandstone;
+            if (element.id == SimHashes.Dirt || element.id == SimHashes.Granite ||
+                element.id == SimHashes.IgneousRock) return BedCell.Ground;
+            return BedCell.Unsafe;
+        }
+
+        public bool CanClearForBed(int cell)
+        {
+            if (!Site(cell) || Grid.Element[cell].id != SimHashes.SandStone) return false;
+            var bed = Unlocked(BedConfig.ID);
+            if (bed == null || bed.WidthInCells != 2 || bed.HeightInCells != 2 ||
+                !Grid.Element[cell].HasTag(new Tag(bed.MaterialCategory[0]))) return false;
+            var site = Grid.CellToXY(cell);
+            foreach (var m in Components.LiveMinionIdentities.GetWorldItems(active.id, false))
+            {
+                int origin = Grid.PosToCell(m);
+                if (!Site(origin)) continue;
+                var dupe = Grid.CellToXY(origin);
+                if (dupe.y == site.y && Math.Abs(dupe.x - site.x) <= 5)
+                    return BedClearance.Fits((x, y) => ExpansionCell(cell, x, y));
+            }
+            return false;
+        }
+
         private static BuildingDef Unlocked(string id)
         {
             if (Array.IndexOf(Blueprints, id) < 0 || PlanScreen.Instance == null ||

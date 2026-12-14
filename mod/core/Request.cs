@@ -31,6 +31,9 @@ namespace OniBridge
                 !fields.ContainsKey("seq")) return null;
             if (fields["op"] == "hello") return fields.Count == 3 ? fields : null;
             if (!fields.ContainsKey("world_id") || !fields.ContainsKey("tick")) return null;
+            if (fields["op"] == "dig" && fields.ContainsKey("purpose"))
+                return fields.Count == 7 && fields.ContainsKey("cell") && fields["purpose"] == "bed"
+                    ? fields : null;
             if (fields["op"] == "dig" || (fields["op"] == "observe" && fields.Count > 5))
                 return fields.Count == 6 && fields.ContainsKey("cell") ? fields : null;
             if (fields["op"] == "build")

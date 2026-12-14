@@ -13,7 +13,7 @@ $refs = 'Assembly-CSharp','Assembly-CSharp-firstpass','0Harmony','Newtonsoft.Jso
         '/reference:' + (Get-Item -LiteralPath (Join-Path $managed "$_.dll")).FullName
     }
 $src = 'Trial.cs','Native.cs','../core/BridgeArguments.cs','../game/NativeWorld.cs','../game/Worksites.cs',
-       '../core/Orders.cs','../core/Session.cs','../core/Request.cs','../core/GasWindow.cs' |
+       '../core/Orders.cs','../core/BedClearance.cs','../core/Session.cs','../core/Request.cs','../core/GasWindow.cs' |
     ForEach-Object { (Get-Item -LiteralPath (Join-Path $PSScriptRoot $_)).FullName }
 $artifact = Join-Path $stage 'OniAiLab'
 New-Item -ItemType Directory -Path $artifact | Out-Null
