@@ -33,7 +33,7 @@ internal sealed class Controlled : IWorld
             if (!focus.HasValue || focus.Value == order.Cell) yield return order;
     }
 
-    private string terrain;
+    private string terrain, digFrame;
     public bool CanClearForBed(int cell)
     {
         if (cell != 12 || terrain == null) return false;
@@ -60,8 +60,19 @@ internal sealed class Controlled : IWorld
     {
         occupied.Add(order.Cell);
         if (uncertain) return null;
+        var dig = new DigReadback();
         return delegate {
             if (removed) return new Row { { "status", "unknown" }, { "reason", "removed" } };
+            if (order.Kind == "dig")
+            {
+                var transition = dig.Observe(tick, !completed && digFrame != "dig_cancelled",
+                    digFrame != "dig_replaced", digFrame != "dig_finishing",
+                    completed || digFrame == "dig_finishing");
+                if (transition != null) return transition;
+                if (digFrame == "dig_near")
+                    return new Row { { "status", "accepted" }, { "reason", "marked" },
+                                     { "progress", 0.9821414 } };
+            }
             if (completed) return new Row { { "status", "completed" }, { "reason", "observed" } };
             if (inaccessible || (!supplied && order.Kind == "build"))
                 return new Row { { "status", "blocked" },
@@ -76,7 +87,7 @@ internal sealed class Controlled : IWorld
     {
         if (cell != 8 && cell != 10 && cell != 12 && cell != 16 && cell != 20 && cell != 1024)
             return null;
-        bool solid = cell == 12 && !completed;
+        bool solid = cell == 12 && !completed && digFrame != "dig_finishing";
         return new Row {
             { "cell", cell }, { "visible", cell == 10 ? 0 : 255 },
             { "world_index", cell == 1024 ? 1 : 0 }, { "x", cell % 32 }, { "y", cell / 32 },
@@ -144,6 +155,8 @@ internal sealed class Controlled : IWorld
             if (input == "bed_gap" || input == "liquid_above" || input == "support_above" ||
                 input == "missing_floor" || input == "wet_side" || input == "unknown")
                 world.terrain = input;
+            if (input == "dig_near" || input == "dig_finishing" || input == "dig_cancelled" ||
+                input == "dig_replaced") world.digFrame = input;
             if (input == "completed") world.completed = true;
             if (input == "removed") world.removed = true;
             if (input == "locked") world.locked = true;

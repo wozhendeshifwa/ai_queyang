@@ -250,6 +250,56 @@ class BridgeTests(unittest.TestCase):
                          "short_material")
         self.assertEqual(self.send("observe")["observation"]["tasks"], [])
 
+    def test_completed_tile_flag_may_clear_before_original_mark_is_destroyed(self):
+        self.send("hello")
+        self.send("arm")
+        task = self.send("dig", cell=12)["task"]
+        self.frame("dig_near")
+        self.assertAlmostEqual(self.send("observe")["observation"]["tasks"][0]["progress"], 0.9821414)
+        self.frame("dig_finishing")
+        transient = self.send("observe")
+        self.assertEqual(transient["status"], "armed")
+        self.assertEqual(transient["observation"]["tasks"][0]["status"], "accepted")
+        self.frame("advance_one_tick")
+        self.frame("completed")
+        result = self.send("observe")["observation"]["tasks"][0]
+        self.assertEqual(result["task_id"], task["task_id"])
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["reason"], "tile_cleared")
+
+    def test_finishing_dig_never_completes_from_a_stuck_mark(self):
+        self.send("hello")
+        self.send("arm")
+        self.send("dig", cell=12)
+        self.frame("dig_finishing")
+        self.assertEqual(self.send("observe")["status"], "armed")
+        self.frame("advance_far")
+        final = self.send("observe")
+        self.assertEqual(final["status"], "stopped")
+        self.assertEqual(final["observation"]["tasks"][0]["reason"], "mark_not_retired")
+
+    def test_replaced_dig_is_not_a_completion_transition(self):
+        self.send("hello")
+        self.send("arm")
+        self.send("dig", cell=12)
+        self.frame("dig_finishing")
+        self.send("observe")
+        self.frame("dig_replaced")
+        result = self.send("observe")
+        self.assertEqual(result["status"], "stopped")
+        self.assertEqual(result["observation"]["tasks"][0]["reason"], "mark_changed")
+
+    def test_high_progress_then_cancellation_never_counts_as_completion(self):
+        self.send("hello")
+        self.send("arm")
+        self.send("dig", cell=12)
+        self.frame("dig_near")
+        self.send("observe")
+        self.frame("dig_cancelled")
+        result = self.send("observe")
+        self.assertEqual(result["status"], "stopped")
+        self.assertEqual(result["observation"]["tasks"][0]["reason"], "mark_lost")
+
     def test_dig_marker_disappearing_is_not_success(self):
         self.send("hello")
         self.send("arm")
