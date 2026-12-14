@@ -101,6 +101,20 @@ class OfflineTrials(unittest.TestCase):
         self.assertEqual((pair["outcome"], pair["failure"]), ("incomplete", "missing"))
         self.assertIn("建成后", pair["reason"])
 
+    def test_sandbox_oxygen_exactly_at_prediction_threshold_is_support(self):
+        # Over five ticks the diffuser adds 500, 1000, ..., 2500 g across 30 cells.
+        pair = trial(scenario(1, oxygen_g=700), dict(topic="oxygen", mode="sandbox", horizon=5),
+                     self.memory)
+        self.assertEqual(pair["control"]["value"], 670)
+        self.assertEqual(pair["variant"]["value"], 720)
+        self.assertEqual(pair["outcome"], "support")
+
+    def test_exact_algae_supply_pays_for_the_last_whole_second(self):
+        pair = trial(scenario(1, oxygen_g=700, algae_kg=64.35),
+                     dict(topic="oxygen", mode="sandbox", horizon=120), self.memory)
+        self.assertEqual(pair["variant"]["measurements"]["running_ticks"], 117)
+        self.assertEqual(pair["variant"]["costs"]["algae_kg"], 64.35)
+
     def test_completed_diffuser_can_be_idle_or_run_out_of_feed(self):
         for changed, expected in (({"power_ok": False}, 0), ({"algae_kg": 0.54}, 0),
                                   ({"algae_kg": 1.10}, 2), ({"oxygen_g": 3000}, 0)):

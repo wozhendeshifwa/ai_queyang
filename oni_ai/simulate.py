@@ -89,8 +89,10 @@ def _run(snapshot: str, plan: dict, variant: bool) -> dict:
     # A fractional accumulator yields a binary sensor reading per simulated second.
     phase = rng.random()
     co2_ticks = 0
-    oxygen = state["metrics"]["oxygen_g"]
-    oxygen_sum = 0.0
+    # Accumulate whole-zone mass. Dividing every tick can flip a 50 g/cell threshold.
+    cells = 30
+    oxygen_mass = state["metrics"]["oxygen_g"] * cells
+    mass_sum = 0
     oxygen_route = plan["topic"] == "oxygen"
     construction = variant and plan["mode"] == "branch"
     delay = 5 if construction else 0
@@ -107,14 +109,14 @@ def _run(snapshot: str, plan: dict, variant: bool) -> dict:
             phase -= 1
             co2_ticks += int(tick < samples)
         output = 0
-        if (active and oxygen_route and oxygen < 1800 and state["metrics"]["power_ok"]
-                and (running + 1) * 550 <= state["metrics"]["algae_kg"] * 1000):
+        if (active and oxygen_route and oxygen_mass < 1800 * cells and state["metrics"]["power_ok"]
+                and (running + 1) * 550 / 1000 <= state["metrics"]["algae_kg"]):
             running += 1
             output = 500
-        oxygen = max(0.0, oxygen + (output - 100 * state["metrics"]["dupes"]) / 30)
+        oxygen_mass = max(0, oxygen_mass + output - 100 * state["metrics"]["dupes"])
         if tick < samples:
-            oxygen_sum += oxygen
-    value = (oxygen_sum if oxygen_route else co2_ticks) / horizon
+            mass_sum += oxygen_mass
+    value = mass_sum / (cells * horizon) if oxygen_route else co2_ticks / horizon
     if not completed or samples < horizon or samples <= delay:
         value = None
     return dict(start_hash=_digest(state), horizon=horizon, value=value,
@@ -122,7 +124,7 @@ def _run(snapshot: str, plan: dict, variant: bool) -> dict:
                            build_ticks=min(delay, horizon) if funded else 0,
                            energy_j=120 * running, algae_kg=550 * running / 1000),
                 measurements=dict(samples=samples, completed=completed, co2_ticks=co2_ticks,
-                                  oxygen_sum_g=oxygen_sum, running_ticks=running))
+                                  oxygen_sum_g=mass_sum / cells, running_ticks=running))
 
 
 def _report(entry: dict) -> dict:
