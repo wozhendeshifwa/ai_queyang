@@ -24,7 +24,21 @@ namespace OniBridge
         public long Tick { get; private set; }
         public bool Paused { get; private set; }
         public void Pause() { Paused = true; }
-        public void Resume() { Paused = false; }
+        public void Resume()
+        {
+            if (fault == "reading_lease")
+            {
+                string lease = Path.Combine(Path.GetTempPath(), "oni-lab-" + Trial.Token, "lease");
+                using (File.OpenRead(lease))
+                {
+                    DateTime initial = File.GetLastWriteTimeUtc(lease);
+                    for (int i = 0; i < 300 && File.GetLastWriteTimeUtc(lease) == initial; ++i)
+                        Thread.Sleep(10);
+                    if (File.GetLastWriteTimeUtc(lease) <= initial) return;
+                }
+            }
+            Paused = false;
+        }
         public bool Safe(Setup plan) { return fault != "intervention" || Tick < 120; }
         public string Origin(Setup plan)
         {
@@ -90,8 +104,10 @@ namespace OniBridge
             }
             string folder = Path.Combine(Path.GetTempPath(), "oni-lab-" +
                 Trial.Token);
-            while (!File.Exists(Path.Combine(folder, "takeover"))) Thread.Sleep(10);
-            return fault == "abnormal_exit" ? 3 : 0;
+            for (int i = 0; i < 1000; ++i, Thread.Sleep(10))
+                if (File.Exists(Path.Combine(folder, "takeover")))
+                    return fault == "abnormal_exit" ? 3 : 0;
+            return 4;
         }
     }
 }

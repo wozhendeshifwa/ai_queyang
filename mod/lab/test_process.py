@@ -110,6 +110,7 @@ class ProcessTests(unittest.TestCase):
     def test_paired_sandbox_waits_for_exact_tick_and_rejects_late_arrival(self):
         self.prepare("airflow")
         pair = run_pair(**self.args, start_tick=120)
+        self.assertEqual(pair["status"], "completed", pair)
         for arm in ("control", "variant"):
             obs = pair["result"][arm]["measurements"]
             self.assertEqual((obs["initial"]["tick"], obs["final"]["tick"]), (120, 420))
@@ -120,7 +121,14 @@ class ProcessTests(unittest.TestCase):
 
     def test_steam_in_embedded_mono(self):
         self.prepare("airflow", "embedded")
-        self.assertEqual(run_pair(**self.args)["status"], "completed")
+        pair = run_pair(**self.args)
+        self.assertEqual(pair["status"], "completed", pair)
+
+    def test_renewal_while_the_game_holds_its_lease_open_for_read(self):
+        self.prepare("airflow", "reading_lease")
+        pair = run_pair(**self.args)
+        self.assertEqual(pair["status"], "completed", pair)
+        self.assertEqual(self.launched, ["control", "variant"])
 
     def test_steam_accepts_exactly_one_session(self):
         for event in ("steam", "mixed", "duplicate"):

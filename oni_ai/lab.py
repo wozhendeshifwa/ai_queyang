@@ -350,20 +350,29 @@ def _observe(host, plan, root, process, channel, auth, previous, initial):
                  and previous["pid"] != process.pid, "reused_world")
         _require(_encode(previous["state"]) == _encode(initial["state"])
                  and previous["tick"] == initial["tick"], "unequal_start")
-    renewal = 0
+    renewed = None
+    lease = channel / "lease"
 
     def pulse():
-        nonlocal renewal
-        if time.monotonic() >= renewal:
+        nonlocal renewed
+        if renewed is None or time.monotonic() - renewed >= 0.5:
             _protect(host, plan, root)
             if type(host) is LocalHost:
                 host.check_process(process)
-            with (channel / "next").open("x", encoding="ascii") as stream:
-                stream.write(world)
-            (channel / "next").replace(channel / "lease")
-            renewal = time.monotonic() + 0.5
+            if renewed is None:
+                with (channel / "next").open("x", encoding="ascii") as stream:
+                    stream.write(world)
+                (channel / "next").rename(lease)
+                pin_file(lease, stack)
+            else:
+                # Windows can deny replacing a lease held by a Mono reader.
+                # The bound world never changes. Refresh only the pinned file's time.
+                _require(time.monotonic() - renewed < 4, "lease_expired")
+                os.utime(lease, None)
+            renewed = time.monotonic()
 
-    final = _wait(channel / "result.json", process, time.monotonic() + 180, pulse)
+    with ExitStack() as stack:
+        final = _wait(channel / "result.json", process, time.monotonic() + 180, pulse)
     _write(root / (arm + "-after.json"), final)
     _require(all(final.get(k) == v for k, v in auth.items()), "identity_mismatch")
     return _measure(plan, initial, final)
